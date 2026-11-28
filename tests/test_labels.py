@@ -112,5 +112,34 @@ class PastTheSeason(unittest.TestCase):
         self.assertNotIn("no TMDB title", " ".join(warnings))
 
 
+class LongFinale(unittest.TestCase):
+    def test_finale_longer_than_other_discs_episodes(self):
+        """GoT S2 D4: other discs' episodes run 54 min, the finale 63. It was planned as an extra
+        because only the other discs' length counted; TMDB's own runtime for it now counts too."""
+        from unittest import mock
+
+        class Finale(FakeTMDB):
+            SEASONS = {1: 10}
+
+            def season(self, tid, n):
+                return {"episodes": [{"episode_number": e, "name": f"Ep {e}", "runtime": 64 if e == 10 else 54}
+                                     for e in range(1, 11)]}
+        label = "FINALE_S1_D4"
+        titles = [{"title_id": 0, "output_file": "t00.mkv", "duration_seconds": 3809, "size_bytes": 9_000_000_000,
+                   "chapters": 8, "streams": []},
+                  {"title_id": 1, "output_file": "t01.mkv", "duration_seconds": 900, "size_bytes": 900_000_000,
+                   "chapters": 1, "streams": []}]
+        folder = TMP / "rip" / f"{label}__1"
+        folder.mkdir(parents=True, exist_ok=True)
+        lib = identify.index_library(TMP / "lib", identify.load_config())
+        warnings = []
+        with mock.patch.object(identify, "episode_lengths_from_plans", lambda *a: [3240, 3250, 3230, 3245]):
+            plan = identify.plan_tv(folder, TMP / "rip", {"titles": titles, "disc_label": label}, titles,
+                                    identify.parse_label(label), Finale(), lib, None, identify.load_config(), warnings)
+        roles = {it["source"]: it["role"] for it in plan["items"]}
+        self.assertEqual(roles["t00.mkv"], "episode")
+        self.assertNotIn("No episode-length titles", " ".join(warnings))
+
+
 if __name__ == "__main__":
     unittest.main()

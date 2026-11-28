@@ -462,6 +462,42 @@ def drive_locked(cfg: dict, device: str) -> bool:
         return False
 
 
+def same_disc_elsewhere(cfg: dict, drive: dict, busy: set) -> bool:
+    """A drive without a letter holding the disc another drive is ripping right now (in this window
+    or another): Windows hides a busy drive's letter for a moment, and MakeMKV then lists it as
+    \\Device\\CdRom0. Drives with letters are never second-guessed."""
+    label = drive.get("disc_label") or ""
+    if not label or re.fullmatch(r"[A-Za-z]:", drive["device"]):
+        return False
+    if any(STATUS.get(b, {}).get("label") == label for b in busy if b != drive["device"]):
+        return True
+    try:
+        for p in Path(cfg["output_root"]).glob(".ripping_*.lock"):
+            if p == lock_path(cfg, drive["device"]) or time.time() - p.stat().st_mtime >= LOCK_STALE:
+                continue
+            if json.loads(p.read_text(encoding="utf-8") or "{}").get("disc_label") == label:
+                return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def clear_stale_locks(cfg: dict) -> int:
+    """Remove lock files left by a Shelfrip that was closed mid-rip (no heartbeat for a while)."""
+    n = 0
+    try:
+        for p in Path(cfg["output_root"]).glob(".ripping_*.lock"):
+            try:
+                if time.time() - p.stat().st_mtime >= LOCK_STALE:
+                    p.unlink()
+                    n += 1
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return n
+
+
 def acquire_lock(cfg: dict, drive: dict) -> Path | None:
     """Claim a drive across every running copy of this script. None if taken."""
     p = lock_path(cfg, drive["device"])
@@ -771,6 +807,20 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         scan_secs = time.time() - scan_start
         (out_dir / "makemkv_info.txt").write_text(info, encoding="utf-8")
         disc = parse_disc_info(info)
+    if not disc["titles"] and not st.get("cancel"):
+        # nothing to rip: stop here rather than start MakeMKV on a disc it couldn't open
+        problem = makemkv_problem(info)
+        msg = ("Nothing was ripped: MakeMKV couldn't read any titles"
+               + (f" (it said: {problem})" if problem else "")
+               + ". Clean the disc or try another drive, then rip it again.")
+        log(f"{device} [{label}] {msg}")
+        append_history(cfg, {
+            "finished": dt.datetime.now().isoformat(timespec="seconds"), "drive": device, "disc_label": label,
+            "folder": str(out_dir), "titles_saved": 0, "titles_failed": 0,
+            "minutes": (dt.datetime.now() - started).seconds // 60, "status": "check",
+        })
+        st.update(state="check", pct=0, message=msg, phase="", cancel=False)
+        return {}
     import ripfiles
     if ripfiles.unclash(disc):
         log(f"{device} [{label}] MakeMKV's file name template gives several titles the same file name; "
@@ -1136,6 +1186,13 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
                 for cb in ON_LOW_SPACE:
                     cb(short)
             STATUS[dev] = {"label": d["disc_label"], "state": "low_space", "message": short}
+            continue
+        if same_disc_elsewhere(cfg, d, busy):
+            # a busy drive can briefly lose its letter and show up again as \\Device\\CdRom0:
+            # that's the same disc, already being ripped, not a new drive
+            if finished.get(dev) != d["disc_label"]:
+                log(f"{dev} [{d['disc_label']}] is the disc already being ripped in another drive, skipping.")
+            finished[dev] = d["disc_label"]
             continue
         lock = acquire_lock(cfg, d)
         if lock is None:
