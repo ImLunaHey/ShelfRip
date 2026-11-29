@@ -704,7 +704,10 @@ function setType(p, it, v){
     const used = p.items.filter(o => o !== it && o.role === "episode" && (o.season||0) === season)
                         .flatMap(o => o.episodes || [o.episode]);
     const n = Math.max(0, ...used) + 1;
-    const tail = was === "extra" ? it.name : epTail(it.name);
+    // an extra keeps its name as the episode title, but a name that already has the show and an
+    // episode number (an episode's copy planned as an extra) keeps only its title, not all of it twice
+    const tail = epTail(it.name) || (was === "extra" && !/^(Extra \d+ \(|Unused clip|Probably )/i.test(it.name || "")
+                                     && !/ - s\d+e\d+/i.test(it.name || "") ? it.name : "");
     Object.assign(it, {role:"episode", season, episode:n, episodes:[n]});
     delete it.category;
     it.name = `${prefix} - s${pad(season)}e${pad(n)}` + (tail ? ` - ${safe(tail)}` : "");

@@ -600,5 +600,32 @@ class RipDisc(unittest.TestCase):
         self.assertFalse(rip_all.drive_lost('MSG:2003,0,1,"Error \'Scsi error - MEDIUM ERROR\' occurred while reading"'))
 
 
+
+class KickAss(unittest.TestCase):
+    def test_dvd_named_from_its_label(self):
+        """Feedback #18 (1.1.0): a Kick-Ass DVD ("Kick-Ass-a1_t06.mkv") was left with MakeMKV's names.
+        Whatever its label, it's found on TMDB and named."""
+        class T:
+            def search(self, kind, q):
+                return [{"id": 23483, "title": "Kick-Ass", "release_date": "2010-03-26", "popularity": 30}] \
+                    if kind == "movie" and identify.norm(q) == "kick ass" else []
+
+            def movie(self, mid):
+                return {"id": mid, "title": "Kick-Ass", "runtime": 117, "release_date": "2010-03-26"}
+        for label, name in (("KICK_ASS", "Kick-Ass-a1"), ("Kick-Ass-a1", ""), ("KICKASS", ""), ("KICK_ASS_A1", "")):
+            f = TMP / "rip" / f"{label}__20261101-000000"
+            f.mkdir(parents=True)
+            ts = []
+            for i, d in enumerate((7020, 1200, 600)):
+                ts.append({"title_id": i, "duration_seconds": d, "size_bytes": d * 1_000_000 + i, "segments": f"1-{i + 2}",
+                           "chapters": 5, "source_file": "", "output_file": f"{name or label}_t{i:02d}.mkv",
+                           "streams": [{"type": "Video", "resolution": "720x480"}, {"type": "Audio", "lang3": "eng"}]})
+                (f / ts[-1]["output_file"]).touch()
+            (f / "disc_info.json").write_text(json.dumps({"disc_label": label, "name": name, "titles": ts}))
+            plan = identify.plan_folder(f, TMP / "rip", T(), {"movies": [], "shows": []}, identify.load_config())
+            self.assertEqual((plan["kind"], plan["title"], plan["items"][0]["name"]),
+                             ("movie", "Kick-Ass", "Kick-Ass (2010) {tmdb-23483}"), label)
+
+
 if __name__ == "__main__":
     unittest.main()
