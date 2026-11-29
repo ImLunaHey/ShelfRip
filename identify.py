@@ -121,7 +121,7 @@ NUMBER_WORDS = {w: i for i, w in enumerate(
 
 # --------------------------------------------------------------------------- utils
 
-PLANNER_VERSION = 12  # bump when naming improves, so untouched proposals get redone
+PLANNER_VERSION = 13  # bump when naming improves, so untouched proposals get redone
 
 
 # Settings you fill in yourself: added to config.json (empty) if they're missing, so you can see where they go
@@ -817,22 +817,37 @@ def ripped_titles(folder: Path, disc: dict) -> list[dict]:
     return out
 
 
+def _different_content(a: dict, b: dict) -> bool:
+    """Two titles of the same length that the disc says show different video: a Blu-ray's playlists
+    playing different clips, or DVD titles with different cell maps or chapter counts. Short extras
+    often run to the same second (GoT S2's history pieces), so length alone doesn't make a copy."""
+    import dupes
+    ca, cb = dupes._clips(a), dupes._clips(b)
+    if ca and cb:
+        return ca != cb
+    if ca is None and cb is None and dupes._seg(a) and dupes._seg(b):
+        return (dupes._seg(a), a.get("chapters")) != (dupes._seg(b), b.get("chapters"))
+    return False
+
+
 def mark_duplicates(titles: list[dict]) -> None:
-    """Blu-rays often list the same clip twice (a playlist and its raw .m2ts). Keep the playlist."""
-    seen: dict[int, dict] = {}
+    """Blu-rays often list the same clip twice (a playlist and its raw .m2ts). Keep the playlist.
+    Same length (and size) is a copy unless the disc's segment map shows different video."""
+    seen: list[dict] = []
     def prefer(t: dict) -> tuple:
         is_raw_clip = str(t.get("source_file", "")).lower().endswith(".m2ts")
         return (is_raw_clip, t["title_id"])
 
     for t in sorted(titles, key=prefer):
         d, size = t.get("duration_seconds", 0), t.get("size_bytes", 0)
-        twin = next((o for k, o in seen.items() if abs(k - d) <= 1 and
+        twin = next((o for o in seen if abs(o.get("duration_seconds", 0) - d) <= 1 and
                      (not size or not o.get("size_bytes") or
-                      abs(o["size_bytes"] - size) <= 0.02 * max(size, o["size_bytes"]))), None)
+                      abs(o["size_bytes"] - size) <= 0.02 * max(size, o["size_bytes"]))
+                     and not _different_content(t, o)), None)
         if twin is not None and d >= 20:
             t["_duplicate_of"] = twin["output_file"]
         else:
-            seen.setdefault(d, t)
+            seen.append(t)
 
 
 def looks_like_tv(titles: list[dict], label_info: dict, lib_show: dict | None) -> bool:

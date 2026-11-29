@@ -546,6 +546,20 @@ class RipDisc(unittest.TestCase):
         self.assertTrue(any("bonus disc" in w for w in warnings))
         self.assertFalse(any("wrong movie" in w for w in warnings))
 
+    def test_same_length_extras_with_different_clips_arent_copies(self):
+        """GoT S2 D4: short history pieces running to the same second were noted "(duplicate)" and
+        skipped, though each plays its own clip."""
+        a = title(1, 95, "100", 200_000_000, src="00100.mpls")
+        b = title(2, 95, "101", 200_000_000, src="00101.mpls")
+        raw = title(3, 95, "", 200_000_000, src="00100.m2ts")  # a's raw clip: a real copy
+        dvd1 = title(4, 300, "1-4", 500_000_000, src="VTS_01_0.IFO")
+        dvd2 = title(5, 300, "1-6", 500_000_000, src="VTS_01_0.IFO")
+        dvd3 = title(6, 300, "1-4", 500_000_000, src="VTS_01_0.IFO")
+        titles = [a, b, raw, dvd1, dvd2, dvd3]
+        identify.mark_duplicates(titles)
+        self.assertEqual([t.get("_duplicate_of") for t in titles],
+                         [None, None, "title_t01.mkv", None, None, "title_t04.mkv"])
+
     def test_skipped_copies_name_what_they_copy(self):
         items = [{"source": "a", "role": "extra", "name": "Tunnel Scene", "action": "move"},
                  {"source": "b", "role": "extra", "name": "Probably a Copy (1m31s, t12)", "action": "skip",
