@@ -1012,10 +1012,12 @@ function wire(p, i){
     const d = n.parentElement.querySelector(".dest"); if (d && it.action !== "skip") d.textContent = destOf(p, it);
   });
   // Typed a different sNNeNN into a name? Look the episode up on TMDB and use its title.
+  // Only when the number changed: a title typed over TMDB's (another dub's names, #17) is kept.
   const lookupName = async (input, apply) => {
-    const m = input.value.match(/ - s(\d+)e(\d+)(?!\d|-e)/i);
+    const re = / - s(\d+)e(\d+)(?!\d|-e)/i, m = input.value.match(re), was = input.defaultValue.match(re);
     if (!m) return;
     const season = +m[1], ep = +m[2];
+    if (was && +was[1] === season && +was[2] === ep) return;
     try {
       const r = await api("/api/epnames", {folder:p.folder, plan:{title:p.title, year:p.year, tmdb_id:p.tmdb_id}, season, episodes:[ep]});
       const full = r.names[ep];
