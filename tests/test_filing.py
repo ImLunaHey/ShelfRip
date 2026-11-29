@@ -156,6 +156,46 @@ class Stuck(unittest.TestCase):
         self.assertTrue(src.exists())
 
 
+class SlowEject(unittest.TestCase):
+    def test_done_before_the_eject(self):
+        """Fairy Tail P6 D2 (2026-11-29): every file filed and the rip folder cleared, then the filing
+        sat at 100% ("No progress for 7 minutes") while it checked the drives to eject the disc."""
+        from unittest import mock
+        d, plan = make_disc("SLOWEJECT")
+        release = threading.Event()
+        review.CFG["eject_after_filing"] = True
+        try:
+            with mock.patch.object(review, "eject_disc", lambda di: release.wait(10) and ""):
+                self.assertEqual(review.start_filing(d, plan), [])
+                job = wait("SLOWEJECT", 5)
+                self.assertEqual(job["state"], "done", job)
+                release.set()
+        finally:
+            review.CFG["eject_after_filing"] = False
+
+
+class CommentaryNames(unittest.TestCase):
+    def test_fra_and_fre_line_up(self):
+        """GoT S3 D1 (2026-11-29): the disc listed fra/deu/ces, MKVToolNix said fre/ger/cze, so the
+        commentary wasn't named: "the audio tracks don't line up with the disc's list"."""
+        from unittest import mock
+        import split
+        audio = [{"i": 1, "lang": "eng"}, {"i": 2, "lang": "fra"}, {"i": 3, "lang": "deu"}, {"i": 4, "lang": "ces"},
+                 {"i": 5, "lang": "eng", "commentary": True, "name": "Commentary"}]
+        info = {"tracks": [{"type": "audio", "properties": {"language": l}} for l in ("eng", "fre", "ger", "cze", "eng")]}
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return mock.Mock(returncode=0, stdout=json.dumps(info))
+        with mock.patch.object(split, "tool", lambda cfg, name: name), mock.patch.object(split.subprocess, "run", run):
+            self.assertEqual(split.tag_audio(Path("e02.mkv"), audio, {}), "")
+        self.assertIn("name=Commentary", calls[-1])
+        info["tracks"][1]["properties"]["language"] = "spa"  # a real mismatch still stops it
+        with mock.patch.object(split, "tool", lambda cfg, name: name), mock.patch.object(split.subprocess, "run", run):
+            self.assertIn("don't line up", split.tag_audio(Path("e02.mkv"), audio, {}))
+
+
 class SplitResume(unittest.TestCase):
     def test_failed_split_keeps_the_episodes_already_filed(self):
         """Fairy Tail, 2026-11-26: cutting the last episode failed after e02-e05 were in the library.

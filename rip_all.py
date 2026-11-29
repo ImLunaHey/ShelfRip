@@ -334,7 +334,7 @@ SAVE_PHASES = {5024, 5017}  # PRGT "Saving all titles to MKV files" / PRGC "Savi
 
 
 def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
-                on_progress=None, device: str = "", on_phase=None) -> tuple[int, str]:
+                on_progress=None, device: str = "", on_phase=None, timeout: float = 0) -> tuple[int, str]:
     """Run makemkvcon in robot mode. on_progress(fraction) gets the saving progress only: before it
     saves, every `mkv` run opens and analyses the whole disc again, and MakeMKV's progress bar runs
     through that too (that's how a rip could sit at 83% with nothing written). on_phase(name) gets
@@ -346,6 +346,10 @@ def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     end_with_us(proc)
+    if timeout:  # e.g. listing the drives: don't wait forever on a drive that's stuck on a bad disc
+        killer = threading.Timer(timeout, lambda: proc.poll() is None and proc.kill())
+        killer.daemon = True
+        killer.start()
     if device:
         PROCS[device] = proc
     lines = []
@@ -415,17 +419,30 @@ def windows_drives() -> list[dict] | None:
     } for i, d in enumerate(data)]
 
 
+_LAST_WINDOWS_DRIVES: list[dict] | None = None
+
+
 def scan_drives(cfg: dict) -> list[dict]:
     """Optical drives and the discs in them. Asks Windows first (doesn't disturb busy drives),
     falling back to MakeMKV's own drive list."""
+    global _LAST_WINDOWS_DRIVES
     drives = None
     if os.name == "nt":
         drives = windows_drives()
         if drives is None:  # PowerShell can be slow while drives are busy; try once more
             drives = windows_drives()
+        if drives is not None:
+            _LAST_WINDOWS_DRIVES = [dict(d) for d in drives]
+        elif _LAST_WINDOWS_DRIVES is not None:
+            # Windows answered before: keep its last list rather than asking MakeMKV, which opens
+            # every drive (and can sit waiting on a busy one) and lists a drive whose letter is
+            # hidden for a moment as \\Device\\CdRom0, a drive that doesn't exist
+            drives = [dict(d) for d in _LAST_WINDOWS_DRIVES]
     if drives is None:
-        _, out = run_makemkv(cfg, ["--cache=1", "info", "disc:9999"])
+        _, out = run_makemkv(cfg, ["--cache=1", "info", "disc:9999"], timeout=120)
         drives = parse_drives(out)
+        if os.name == "nt" and any(re.fullmatch(r"[A-Za-z]:", d["device"]) for d in drives):
+            drives = [d for d in drives if re.fullmatch(r"[A-Za-z]:", d["device"])]
     if cfg.get("drives"):
         wanted = {d.upper().rstrip("\\") for d in cfg["drives"]}
         drives = [d for d in drives if d["device"].upper() in wanted]
@@ -544,9 +561,11 @@ def eject(device: str) -> None:
         return
     ps = (f"(New-Object -ComObject Shell.Application).Namespace(17)"
           f".ParseName('{m.group(1).upper()}:').InvokeVerb('Eject')")
-    subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                   capture_output=True,
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=60,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        log(f"{m.group(1).upper()}: the drive didn't answer the eject within a minute")
 
 
 def append_history(cfg: dict, row: dict) -> None:

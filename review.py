@@ -1231,11 +1231,13 @@ def file_music_job(folder: Path, plan: dict) -> None:
                 shutil.move(str(f), str(record / f.name))
             shutil.rmtree(folder, ignore_errors=True)
             job["note"] = "; ".join(x for x in ("Rip folder cleared", job.get("note")) if x)
-        if CFG.get("eject_after_filing", True):
-            ej = eject_disc(disc_info)
-            if ej:
-                job["note"] = "; ".join(x for x in (job.get("note"), f"Disc {ej[8:]} ejected") if x)
         job.update(state="done", current=f"Filed {len(filed)} tracks")
+        if CFG.get("eject_after_filing", True):  # in the background, after "done" (see file_job)
+            def _eject(di=disc_info, job=job):
+                ej = eject_disc(di)
+                if ej:
+                    job["note"] = "; ".join(x for x in (job.get("note"), f"Disc {ej[8:]} ejected") if x)
+            threading.Thread(target=_eject, daemon=True).start()
         _forget_progress()
         job["plex"] = {"state": "starting", "summary": "Asking Plex to scan…"}
         threading.Thread(target=music.plex_scan, args=(CFG, music.album_dir(plan, CFG), job["plex"]),
@@ -1395,11 +1397,15 @@ def file_job(folder: Path, plan: dict) -> None:
             print(f"couldn't remember label for {name}: {exc}")
         if contrib_note:
             job["note"] = "; ".join(x for x in (job.get("note"), contrib_note) if x)
-        if CFG.get("eject_after_filing", True):  # the disc stayed in the drive while you reviewed it
-            ej = eject_disc(disc_info)
-            if ej:
-                job["note"] = "; ".join(x for x in (job.get("note"), f"Disc {ej[8:]} ejected") if x)
         job.update(state="done", current=f"Filed {len(filed)} files")
+        if CFG.get("eject_after_filing", True):  # the disc stayed in the drive while you reviewed it
+            # after "done", in the background: checking the drives can wait on a busy one, and the
+            # filing used to sit at 100% ("No progress for N minutes") with every file already filed
+            def _eject(di=disc_info, job=job):
+                ej = eject_disc(di)
+                if ej:
+                    job["note"] = "; ".join(x for x in (job.get("note"), f"Disc {ej[8:]} ejected") if x)
+            threading.Thread(target=_eject, daemon=True).start()
         _forget_progress()
         library(refresh=True, root=root_of(plan))
         # ask Plex to scan the new files and check it matched them to the right TMDB entry

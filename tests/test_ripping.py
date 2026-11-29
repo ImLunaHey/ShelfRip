@@ -172,6 +172,37 @@ class DriveTrouble(unittest.TestCase):
         other = dict(drives[1], disc_label="SOMETHING_ELSE")
         self.assertFalse(rip_all.same_disc_elsewhere(self.cfg, other, set()))
 
+    def test_busy_drives_keep_the_last_windows_list(self):
+        """When Windows is slow to answer, the last list is kept instead of asking MakeMKV, which
+        listed a busy drive as \\Device\\CdRom0, a drive that doesn't exist (2026-11-29)."""
+        from unittest import mock
+        good = [{"index": 0, "loaded": True, "drive_name": "", "disc_label": "X", "device": "F:"}]
+        answers = [good, None, None]
+        makemkv = 'DRV:0,2,999,1,"BD","X","F:"\nDRV:1,2,999,1,"BD","","\\Device\\CdRom0"'
+        with mock.patch.object(rip_all.os, "name", "nt"), \
+                mock.patch.object(rip_all, "windows_drives", lambda: answers.pop(0)), \
+                mock.patch.object(rip_all, "run_makemkv", side_effect=AssertionError("asked MakeMKV")), \
+                mock.patch.dict(sys.modules, {"music": mock.Mock()}):
+            rip_all._LAST_WINDOWS_DRIVES = None
+            self.assertEqual([d["device"] for d in rip_all.scan_drives({})], ["F:"])
+            self.assertEqual([d["device"] for d in rip_all.scan_drives({})], ["F:"])
+        # never answered: MakeMKV's list, without the letterless ghost
+        with mock.patch.object(rip_all.os, "name", "nt"), mock.patch.object(rip_all, "windows_drives", lambda: None), \
+                mock.patch.object(rip_all, "run_makemkv", lambda cfg, args, **kw: (0, makemkv)), \
+                mock.patch.dict(sys.modules, {"music": mock.Mock()}):
+            rip_all._LAST_WINDOWS_DRIVES = None
+            self.assertEqual([d["device"] for d in rip_all.scan_drives({})], ["F:"])
+
+    @unittest.skipIf(os.name == "nt", "uses a shebang script as a stand-in for makemkvcon")
+    def test_makemkv_timeout(self):
+        import time
+        cli = fake_makemkvcon(["DRV:0,0,999,0,\"\",\"\",\"\""])
+        slow = Path(cli).read_text().replace("print(line, flush=True)", "print(line, flush=True)\nimport time; time.sleep(30)")
+        Path(cli).write_text(slow)
+        t0 = time.time()
+        rip_all.run_makemkv({"makemkvcon_path": cli}, ["info", "disc:9999"], timeout=1)
+        self.assertLess(time.time() - t0, 10)
+
     def test_stale_locks_are_cleared(self):
         old, new = rip_all.lock_path(self.cfg, "G:"), rip_all.lock_path(self.cfg, "F:")
         old.write_text("{}")
