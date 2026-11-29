@@ -174,6 +174,22 @@ class SlowEject(unittest.TestCase):
             review.CFG["eject_after_filing"] = False
 
 
+class FilingLog(unittest.TestCase):
+    def test_steps_are_logged(self):
+        """1.2.0: filing wrote nothing to shelfrip.log, so a filing that went wrong couldn't be traced."""
+        import contextlib
+        import io
+        d, plan = make_disc("LOGGED")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(review.start_filing(d, plan), [])
+            job = wait("LOGGED", 5)
+        self.assertEqual(job["state"], "done", job)
+        text = out.getvalue()
+        for want in ("filing LOGGED: starting", "1 title(s) to file", "a.mkv ->", "filed as", "done: filed 1 files"):
+            self.assertIn(want, text)
+
+
 class CommentaryNames(unittest.TestCase):
     def test_fra_and_fre_line_up(self):
         """GoT S3 D1 (2026-11-29): the disc listed fra/deu/ces, MKVToolNix said fre/ger/cze, so the

@@ -73,6 +73,21 @@ class Stopped(Exception):
     """You pressed Stop on a filing."""
 
 
+def flog(name: str, msg: str) -> None:
+    """One filing step, written to shelfrip.log (what Shelfrip prints goes there when it runs
+    without a console window), so a filing that goes wrong can be traced afterwards."""
+    try:
+        print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] filing {name}: {msg}", flush=True)
+    except Exception:  # never let logging break a filing
+        pass
+
+
+def _note(job: dict, name: str, msg: str) -> None:
+    """Add to the job's note (shown on the card) and log it."""
+    job["note"] = "; ".join(x for x in (job.get("note"), msg) if x)
+    flog(name, f"note: {msg}")
+
+
 def _beat(job: dict) -> None:
     """The filing is still moving. Raises Stopped if you stopped it, so the worker gives up."""
     job["beat"] = time.time()
@@ -113,6 +128,7 @@ def stop_filing(folder: Path) -> str:
             return "This disc isn't being filed."
         job.update(stop=True, state="error", current="Filing stopped. Nothing was lost: what was already "
                    "moved is in the library and the rest is still in the rip. File it again, or discard the rip.")
+    flog(folder.name, "stopped (you pressed Stop filing)")
     try:  # so it isn't picked up again by itself
         plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
         plan.pop("filing", None)
@@ -504,6 +520,7 @@ def start_filing(folder: Path, plan: dict) -> list[str]:
     problems = check_plan(folder, plan)
     if problems:
         save_plan(folder, plan)
+        flog(folder.name, "not started: " + "; ".join(problems))
         return problems
     with LOCK:
         if JOBS.get(folder.name, {}).get("state") == "running":
@@ -519,11 +536,14 @@ def start_filing(folder: Path, plan: dict) -> list[str]:
         plan["filing"] = {"started": f.get("started") or time.strftime("%Y-%m-%dT%H:%M:%S"),
                           "tries": int(f.get("tries") or 0) + 1, "at": time.time()}
         save_plan(folder, plan)  # marks it as being filed, so an interrupted filing is finished next time
+        flog(folder.name, f"starting (try {plan['filing']['tries']}, {plan.get('kind') or 'disc'} "
+                          f"\"{plan.get('title') or plan.get('disc_label') or ''}\")")
         t = threading.Thread(target=_run_job, args=(folder, plan, job), daemon=True)
         THREADS[folder.name] = t
         t.start()
     except Exception as exc:  # never leave a job "running" with nothing behind it
         traceback.print_exc()
+        flog(folder.name, f"couldn't start: {exc}")
         job.update(state="error", current=f"Couldn't start filing: {exc}")
         return [f"Couldn't start filing: {exc}. Nothing was moved, so try again."]
     return []
@@ -535,10 +555,12 @@ def _run_job(folder: Path, plan: dict, job: dict) -> None:
         file_job(folder, plan)
     except Exception as exc:
         traceback.print_exc()
+        flog(folder.name, f"failed: {exc}")
         if not job.get("stop"):
             job.update(state="error", current=str(exc))
     finally:
         if job.get("state") == "running":
+            flog(folder.name, "ended without finishing")
             job.update(state="error", current=STOPPED_EARLY)
 
 
@@ -1213,10 +1235,13 @@ def read_disc_info(folder: Path) -> dict:
 def file_music_job(folder: Path, plan: dict) -> None:
     """A music CD: tag and copy each track into the music library, then clean up like a disc."""
     import music
-    job = JOBS[folder.name]
+    name = folder.name
+    job = JOBS[name]
     disc_info = read_disc_info(folder)
     try:
+        flog(name, "filing music CD tracks")
         filed = music.file_job(folder, plan, job, CFG)
+        flog(name, f"filed {len(filed)} tracks")
         plan["status"] = "filed"
         plan["filed_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
         plan.pop("filing", None)
@@ -1232,11 +1257,12 @@ def file_music_job(folder: Path, plan: dict) -> None:
             shutil.rmtree(folder, ignore_errors=True)
             job["note"] = "; ".join(x for x in ("Rip folder cleared", job.get("note")) if x)
         job.update(state="done", current=f"Filed {len(filed)} tracks")
+        flog(name, f"done: filed {len(filed)} tracks")
         if CFG.get("eject_after_filing", True):  # in the background, after "done" (see file_job)
-            def _eject(di=disc_info, job=job):
+            def _eject(di=disc_info, job=job, name=name):
                 ej = eject_disc(di)
                 if ej:
-                    job["note"] = "; ".join(x for x in (job.get("note"), f"Disc {ej[8:]} ejected") if x)
+                    _note(job, name, f"Disc {ej[8:]} ejected")
             threading.Thread(target=_eject, daemon=True).start()
         _forget_progress()
         job["plex"] = {"state": "starting", "summary": "Asking Plex to scan…"}
@@ -1272,6 +1298,7 @@ def _place(src: Path, dst: Path, it: dict, job: dict, folder: Path, step: str) -
         job["current"] = f"{step}: encoding with HandBrake ({round(100 * f)}%): {dst.name}"
         job["beat"] = time.time()
     progress(0)
+    flog(folder.name, f"{step}: encoding {src.name} with HandBrake preset \"{CFG.get('handbrake_preset') or ''}\"")
     try:
         handbrake.encode(src, enc, CFG, on_progress=progress, stopped=lambda: bool(job.get("stop")))
     except handbrake.Stopped:
@@ -1279,6 +1306,7 @@ def _place(src: Path, dst: Path, it: dict, job: dict, folder: Path, step: str) -
     _beat(job)
     bad = verify_copy(src, enc, slack=2)  # an encode can't be checked byte for byte, but it must play as long
     if bad:
+        flog(folder.name, f"{step}: HandBrake's encode of {src.name} didn't check out ({bad})")
         enc.unlink(missing_ok=True)
         raise IOError(f"HandBrake's encode of {src.name} didn't check out ({bad}), so nothing was filed for it")
     if ext == ".mkv":
@@ -1304,8 +1332,10 @@ def file_job(folder: Path, plan: dict) -> None:
     try:
         job["total_bytes"] = sum((folder / it["source"]).stat().st_size for it in moves
                                  if not item_done(it) and (folder / it["source"]).exists())
+        flog(name, f"{len(moves)} title(s) to file, {job['total_bytes'] / 1e9:.1f} GB to move, into {plan.get('library_dir') or '?'}")
         for i, it in enumerate(moves, 1):
             if item_done(it) and not (folder / it["source"]).exists():
+                flog(name, f"{i}/{len(moves)}: {it['source']} already filed last time")
                 continue  # copied by the earlier, interrupted filing
             if it.get("needs_split"):
                 # cut each episode out (no re-encoding) next to the rip, then move it into the library
@@ -1316,18 +1346,22 @@ def file_job(folder: Path, plan: dict) -> None:
                     k = pc["split_index"]
                     dst = dest_for(pc, plan)
                     if str(dst) in filed:
+                        flog(name, f"{i}/{len(moves)}: episode {k + 1} already filed last time: {dst}")
                         continue
                     job["current"] = f"{i}/{len(moves)}: cutting episode {k + 1} of {len(it['split']['names'])}: {dst.name}"
+                    flog(name, f"{i}/{len(moves)}: cutting episode {k + 1} of {len(it['split']['names'])} "
+                               f"out of {it['source']}")
                     _beat(job)
                     part = split.cut(src, it["split"], k, folder / "_split" / f"{k + 1:02d}.mkv", CFG,
                                      title=dst.stem)
                     why = "; ".join(x for x in (split.tag_audio(part, it.get("audio"), CFG),
                                                 split.set_default_tracks(part, CFG)) if x)
                     if why:
-                        job["note"] = "; ".join(x for x in (job.get("note"), f"{dst.stem}: {why}") if x)
+                        _note(job, name, f"{dst.stem}: {why}")
                     job["current"] = f"{i}/{len(moves)}: {dst.name}"
                     _beat(job)
                     dst = _place(part, dst, pc, job, folder, f"{i}/{len(moves)}")
+                    flog(name, f"{i}/{len(moves)}: filed episode {k + 1} as {dst}")
                     filed.append(str(dst))
                     it["filed_to"] = list(filed)  # noted after each episode, so a failure later on doesn't
                     save_plan(folder, plan)       # make the episodes already filed look like someone else's copies
@@ -1339,18 +1373,22 @@ def file_job(folder: Path, plan: dict) -> None:
             if not (folder / it["source"]).exists() and dst.exists():
                 it["filed_to"] = str(dst)  # moved just before Shelfrip closed, before it could note it
                 save_plan(folder, plan)
+                flog(name, f"{i}/{len(moves)}: {it['source']} was already moved to {dst}")
                 continue
             job["current"] = f"{i}/{len(moves)}: {dst.name}"
+            flog(name, f"{i}/{len(moves)}: {it['source']} -> {dst}")
             _beat(job)
             why = "; ".join(x for x in (split.tag_audio(folder / it["source"], it.get("audio"), CFG),  # name commentary tracks
                                         split.set_default_tracks(folder / it["source"], CFG)) if x)
             if why:
-                job["note"] = "; ".join(x for x in (job.get("note"), f"{dst.stem}: {why}") if x)
+                _note(job, name, f"{dst.stem}: {why}")
             _beat(job)
             dst = _place(folder / it["source"], dst, it, job, folder, f"{i}/{len(moves)}")
+            flog(name, f"{i}/{len(moves)}: filed as {dst}")
             it["filed_to"] = str(dst)
             save_plan(folder, plan)  # progress, in case filing is interrupted
         _beat(job)  # last chance to stop: from here on it's only tidying up
+        flog(name, "every title is in the library; tidying up")
         plan["status"] = "filed"
         plan["filed_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
         plan.pop("filing", None)
@@ -1365,12 +1403,12 @@ def file_job(folder: Path, plan: dict) -> None:
             catalog.record(plan, disc_info)
         except Exception as exc:
             disc_info = {}
-            print(f"couldn't add {name} to the disc catalog: {exc}")
+            flog(name, f"couldn't add it to the disc catalog: {exc}")
         try:  # the shared Shelfrip disc database (only if sharing is on; runs in the background)
             import community
             community.share(plan, disc_info, CFG)
         except Exception as exc:
-            print(f"couldn't share {name} with the Shelfrip disc database: {exc}")
+            flog(name, f"couldn't share it with the Shelfrip disc database: {exc}")
         try:
             contrib_note = prepare_contribution(folder, plan)
         except Exception as exc:
@@ -1379,6 +1417,8 @@ def file_job(folder: Path, plan: dict) -> None:
         missing = [f for f in filed if not Path(f).exists()]
         if missing:
             job["note"] = "; ".join(x for x in (f"Filed, but {len(missing)} file(s) aren't showing in the library yet, so the rip folder was kept.", job.get("note")) if x)
+            flog(name, f"{len(missing)} file(s) not showing in the library yet, so the rip folder was kept: "
+                       + "; ".join(missing[:5]))
         else:
             record = FILED_DIR / name
             try:
@@ -1388,30 +1428,38 @@ def file_job(folder: Path, plan: dict) -> None:
                         shutil.move(str(f), str(record / f.name))
                 shutil.rmtree(folder)
                 job["note"] = "; ".join(x for x in ("Rip folder cleared to save space", job.get("note")) if x)
+                flog(name, f"rip folder cleared (record kept in {record})")
             except Exception as exc:
                 job["note"] = "; ".join(x for x in (f"Filed, but couldn't clear the rip folder ({exc}).", job.get("note")) if x)
+                flog(name, f"couldn't clear the rip folder: {exc}")
         try:  # so later discs of the same set match themselves
             import discdb
             discdb.remember(plan.get("disc_label") or name.split("__")[0], plan)
         except Exception as exc:
-            print(f"couldn't remember label for {name}: {exc}")
+            flog(name, f"couldn't remember its label: {exc}")
         if contrib_note:
-            job["note"] = "; ".join(x for x in (job.get("note"), contrib_note) if x)
+            _note(job, name, contrib_note)
         job.update(state="done", current=f"Filed {len(filed)} files")
+        flog(name, f"done: filed {len(filed)} files")
         if CFG.get("eject_after_filing", True):  # the disc stayed in the drive while you reviewed it
             # after "done", in the background: checking the drives can wait on a busy one, and the
             # filing used to sit at 100% ("No progress for N minutes") with every file already filed
-            def _eject(di=disc_info, job=job):
+            def _eject(di=disc_info, job=job, name=name):
                 ej = eject_disc(di)
                 if ej:
-                    job["note"] = "; ".join(x for x in (job.get("note"), f"Disc {ej[8:]} ejected") if x)
+                    _note(job, name, f"Disc {ej[8:]} ejected")
             threading.Thread(target=_eject, daemon=True).start()
         _forget_progress()
         library(refresh=True, root=root_of(plan))
         # ask Plex to scan the new files and check it matched them to the right TMDB entry
         import plex
         job["plex"] = {"state": "starting", "summary": "Asking Plex to scan…"}
-        threading.Thread(target=plex.scan_and_check, args=(CFG, plan, job["plex"]), daemon=True).start()
+        def _plex(status=job["plex"], name=name):
+            try:
+                plex.scan_and_check(CFG, plan, status)
+            finally:
+                flog(name, f"Plex check: {status.get('state')}: {status.get('summary')}")
+        threading.Thread(target=_plex, daemon=True).start()
     except Exception as exc:
         _job_failed(folder, plan, job, exc)
 
@@ -1419,6 +1467,8 @@ def file_job(folder: Path, plan: dict) -> None:
 def _job_failed(folder: Path, plan: dict, job: dict, exc: Exception) -> None:
     """A filing that didn't finish: keep the plan (with what was already moved) and say why."""
     stopped = isinstance(exc, Stopped) or bool(job.get("stop"))
+    flog(folder.name, "stopped; what was already moved stays in the library" if stopped
+         else f"didn't finish: {exc}")
     if stopped:
         plan.pop("filing", None)  # you stopped it, so it isn't picked up again by itself
         plan["hold"] = True
