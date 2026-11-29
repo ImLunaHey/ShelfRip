@@ -601,6 +601,30 @@ class RipDisc(unittest.TestCase):
 
 
 
+class ExtraPlayAlls(unittest.TestCase):
+    def test_play_all_of_kept_extras_is_skipped(self):
+        """GoT S2 D4: "Character Profiles - Play All" (clips 74-80) and "Deleted Scenes - Play All"
+        (82-85) next to every profile and scene as a title of its own."""
+        rows = [(5, 942, "74,75,76,77,78,79,80", "00328.mpls"), (8, 369, "85,83,84,82", "00320.mpls"),
+                (0, 225, "52,51", "00020.mpls"), (7, 1876, "81", "00325.mpls")]
+        rows += [(10 + k, 122 + k, str(80 - k), f"{80 - k:05d}.m2ts") for k in range(7)]
+        rows += [(24 + k, 90 + k, str(85 - k), f"{85 - k:05d}.m2ts") for k in range(3)]  # 82 isn't ripped on its own
+        rows += [(20, 112, "52", "00052.m2ts")]
+        titles = [{"title_id": tid, "duration_seconds": d, "segments": seg, "source_file": src,
+                   "output_file": f"t{tid:02d}.mkv"} for tid, d, seg, src in rows]
+        items = [{"source": t["output_file"], "role": "extra", "action": "move", "name": f"Name {t['title_id']}",
+                  "duration_seconds": t["duration_seconds"]} for t in titles]
+        by = {it["source"]: it for it in items}
+        by["t20.mkv"]["action"] = "skip"  # a skipped piece: its Play All stays
+        identify.skip_extra_play_alls(items, titles)
+        self.assertEqual(by["t05.mkv"]["action"], "skip")
+        self.assertIn("Play All of 7 extras", by["t05.mkv"]["note"])
+        self.assertEqual(by["t08.mkv"]["action"], "move")  # clip 82 is only in the Play All
+        self.assertEqual(by["t00.mkv"]["action"], "move")
+        self.assertEqual(by["t07.mkv"]["action"], "move")
+        self.assertEqual(sum(it["action"] == "move" for it in items), len(items) - 2)
+
+
 class KickAss(unittest.TestCase):
     def test_dvd_named_from_its_label(self):
         """Feedback #18 (1.1.0): a Kick-Ass DVD ("Kick-Ass-a1_t06.mkv") was left with MakeMKV's names.
