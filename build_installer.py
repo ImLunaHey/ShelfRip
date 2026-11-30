@@ -9,6 +9,10 @@ Run "Build Installer.bat" (it runs this). It:
 
 Inno Setup is free: https://jrsoftware.org/isdl.php (or: winget install JRSoftware.InnoSetup).
 Your settings and any copy you run from the scripts aren't touched.
+
+In a git checkout it builds from the last commit (exported to installer\source), never from files
+you've changed but not committed, so a local paths.py with your own defaults isn't bundled.
+Add --from-folder to build from the folder exactly as it is.
 """
 
 from __future__ import annotations
@@ -16,12 +20,14 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import io
 import subprocess
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent   # where the sources are read from (see clean_source)
 OUT = HERE / "installer"
 NAME = "Shelfrip"
 MODULES = ["app", "review", "identify", "rip_all", "split", "music", "plex", "extras", "discdb",
@@ -30,6 +36,38 @@ MODULES = ["app", "review", "identify", "rip_all", "split", "music", "plex", "ex
 PORTABLE_NOTE = ("This file makes Shelfrip portable: it keeps your settings, shelf and disc database in this\r\n"
                  "folder instead of %APPDATA%\\Shelfrip. Delete it to use the same settings as an installed Shelfrip.\r\n")
 SHIP = ["README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt"]
+
+
+def clean_source() -> Path:
+    """The last commit, exported to installer\\source, so uncommitted local changes (your own
+    paths.py defaults) never end up in the build. The folder itself when it isn't a git checkout."""
+    if "--from-folder" in sys.argv or not (HERE / ".git").exists():
+        return HERE
+    try:
+        changed = subprocess.run(["git", "-C", str(HERE), "status", "--porcelain", "--untracked-files=no"],
+                                 capture_output=True, text=True, check=True).stdout.split("\n")
+        tar = subprocess.run(["git", "-C", str(HERE), "archive", "--format=tar", "HEAD"],
+                             capture_output=True, check=True).stdout
+        head = subprocess.run(["git", "-C", str(HERE), "log", "-1", "--format=%h %s"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"! couldn't export the last commit with git ({exc}); building from the folder as it is")
+        return HERE
+    src = OUT / "source"
+    shutil.rmtree(src, ignore_errors=True)
+    src.mkdir(parents=True)
+    with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+        try:
+            t.extractall(src, filter="data")
+        except TypeError:  # Python before 3.12
+            t.extractall(src)
+    print(f"Building from the last commit: {head}")
+    changed = [c[3:] for c in changed if c.strip()]
+    if changed:
+        print("  Not included (changed but not committed): " + ", ".join(changed))
+    if (HERE / "icon.ico").exists():
+        shutil.copy2(HERE / "icon.ico", src / "icon.ico")
+    return src
 
 
 def version() -> str:
@@ -53,6 +91,8 @@ def find_iscc() -> str | None:
 
 
 def main() -> int:
+    global HERE
+    HERE = clean_source()
     ver = version()
     print(f"Building {NAME} {ver}")
     if "--skip-pip" not in sys.argv:

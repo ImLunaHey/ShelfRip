@@ -144,5 +144,89 @@ class Messages(unittest.TestCase):
         self.assertIn(str(f / "inside"), str(cm.exception))
 
 
+class DriveTrouble(unittest.TestCase):
+    """Gilmore Girls S1 D1 (2026-11-28): a scratched disc in G:. While it was being read, Windows hid
+    the drive's letter, MakeMKV listed it as \\Device\\CdRom0, and a second rip of the same disc
+    started there; it found 0 titles and went on "Ripping..." anyway."""
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.cfg = {"output_root": str(self.root), "min_length_seconds": 120, "retry_failed_titles": True}
+        rip_all.STATUS.clear()
+
+    def test_same_disc_without_a_letter_isnt_ripped_again(self):
+        from unittest import mock
+        drives = [{"index": 0, "loaded": True, "drive_name": "", "disc_label": "GILMORE_GIRLS_S1_US_D1", "device": "G:"},
+                  {"index": 1, "loaded": True, "drive_name": "", "disc_label": "GILMORE_GIRLS_S1_US_D1",
+                   "device": "\\Device\\CdRom0"}]
+        rip_all.STATUS["G:"] = {"label": "GILMORE_GIRLS_S1_US_D1", "state": "scanning"}
+        with mock.patch.object(rip_all, "scan_drives", lambda cfg: drives), \
+                mock.patch.object(rip_all, "acquire_lock", side_effect=AssertionError("started a second rip")), \
+                mock.patch.object(rip_all, "low_space", lambda cfg, d: ""), \
+                mock.patch.object(rip_all, "already_ripped", lambda cfg, label: False):
+            self.assertEqual(rip_all.rip_loaded(self.cfg, {"G:"}, {}), [])
+        # ...and the same from another Shelfrip window, which only leaves its lock file
+        rip_all.STATUS.clear()
+        rip_all.lock_path(self.cfg, "G:").write_text('{"pid": 1, "disc_label": "GILMORE_GIRLS_S1_US_D1"}')
+        self.assertTrue(rip_all.same_disc_elsewhere(self.cfg, drives[1], set()))
+        self.assertFalse(rip_all.same_disc_elsewhere(self.cfg, drives[0], set()))  # a lettered drive is itself
+        other = dict(drives[1], disc_label="SOMETHING_ELSE")
+        self.assertFalse(rip_all.same_disc_elsewhere(self.cfg, other, set()))
+
+    def test_busy_drives_keep_the_last_windows_list(self):
+        """When Windows is slow to answer, the last list is kept instead of asking MakeMKV, which
+        listed a busy drive as \\Device\\CdRom0, a drive that doesn't exist (2026-11-29)."""
+        from unittest import mock
+        good = [{"index": 0, "loaded": True, "drive_name": "", "disc_label": "X", "device": "F:"}]
+        answers = [good, None, None]
+        makemkv = 'DRV:0,2,999,1,"BD","X","F:"\nDRV:1,2,999,1,"BD","","\\Device\\CdRom0"'
+        with mock.patch.object(rip_all.os, "name", "nt"), \
+                mock.patch.object(rip_all, "windows_drives", lambda: answers.pop(0)), \
+                mock.patch.object(rip_all, "run_makemkv", side_effect=AssertionError("asked MakeMKV")), \
+                mock.patch.dict(sys.modules, {"music": mock.Mock()}):
+            rip_all._LAST_WINDOWS_DRIVES = None
+            self.assertEqual([d["device"] for d in rip_all.scan_drives({})], ["F:"])
+            self.assertEqual([d["device"] for d in rip_all.scan_drives({})], ["F:"])
+        # never answered: MakeMKV's list, without the letterless ghost
+        with mock.patch.object(rip_all.os, "name", "nt"), mock.patch.object(rip_all, "windows_drives", lambda: None), \
+                mock.patch.object(rip_all, "run_makemkv", lambda cfg, args, **kw: (0, makemkv)), \
+                mock.patch.dict(sys.modules, {"music": mock.Mock()}):
+            rip_all._LAST_WINDOWS_DRIVES = None
+            self.assertEqual([d["device"] for d in rip_all.scan_drives({})], ["F:"])
+
+    @unittest.skipIf(os.name == "nt", "uses a shebang script as a stand-in for makemkvcon")
+    def test_makemkv_timeout(self):
+        import time
+        cli = fake_makemkvcon(["DRV:0,0,999,0,\"\",\"\",\"\""])
+        slow = Path(cli).read_text().replace("print(line, flush=True)", "print(line, flush=True)\nimport time; time.sleep(30)")
+        Path(cli).write_text(slow)
+        t0 = time.time()
+        rip_all.run_makemkv({"makemkvcon_path": cli}, ["info", "disc:9999"], timeout=1)
+        self.assertLess(time.time() - t0, 10)
+
+    def test_stale_locks_are_cleared(self):
+        old, new = rip_all.lock_path(self.cfg, "G:"), rip_all.lock_path(self.cfg, "F:")
+        old.write_text("{}")
+        new.write_text("{}")
+        os.utime(old, (0, 0))
+        self.assertEqual(rip_all.clear_stale_locks(self.cfg), 1)
+        self.assertEqual((old.exists(), new.exists()), (False, True))
+
+    def test_no_titles_stops_before_ripping(self):
+        from unittest import mock
+        calls = []
+
+        def fake(cfg, args, device=None, on_phase=None, **kw):
+            calls.append(args)
+            return 1, 'MSG:5010,0,0,"Failed to open disc","Failed to open disc"\nTCOUNT:0'
+        drive = {"index": 1, "loaded": True, "drive_name": "", "disc_label": "GILMORE_GIRLS_S1_US_D1", "device": "G:"}
+        with mock.patch.object(rip_all, "run_makemkv", fake), mock.patch.object(rip_all.time, "sleep", lambda s: None):
+            self.assertEqual(rip_all.rip_disc(self.cfg, drive), {})
+        self.assertEqual([a[-2] for a in calls], ["info", "info"])  # scanned twice, never "mkv"
+        st = rip_all.STATUS["G:"]
+        self.assertEqual(st["state"], "check")
+        self.assertIn("Failed to open disc", st["message"])
+        self.assertIn("GILMORE_GIRLS_S1_US_D1", (self.root / "rip_history.csv").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
