@@ -221,7 +221,7 @@ def tag_audio(path: Path, audio: list[dict], cfg: dict) -> str:
         return f"the file has {len(tracks)} audio tracks but the disc listed {len(audio)}, so commentary names were left alone"
     for t, a in zip(tracks, audio):
         lang = (t.get("properties") or {}).get("language") or ""
-        if a.get("lang") and lang and lang not in ("und", a["lang"]):
+        if a.get("lang") and lang and lang != "und" and _lang(lang) != _lang(a["lang"]):  # fra and fre are both French
             return "the audio tracks don't line up with the disc's list, so commentary names were left alone"
     def edits(with_flag: bool) -> list[str]:
         out = []
@@ -241,7 +241,13 @@ def tag_audio(path: Path, audio: list[dict], cfg: dict) -> str:
 LANG_ALIASES = {"en": "eng", "english": "eng", "es": "spa", "spanish": "spa", "fr": "fre", "fra": "fre",
                 "french": "fre", "de": "ger", "deu": "ger", "german": "ger", "it": "ita", "ja": "jpn",
                 "jp": "jpn", "japanese": "jpn", "pt": "por", "zh": "chi", "zho": "chi", "ko": "kor", "nl": "dut",
-                "nld": "dut"}
+                "nld": "dut",
+                # ISO 639-2 has two codes for these; discs and MKVToolNix don't always use the same one
+                "cs": "cze", "ces": "cze", "sk": "slo", "slk": "slo", "ro": "rum", "ron": "rum", "el": "gre",
+                "ell": "gre", "is": "ice", "isl": "ice", "sq": "alb", "sqi": "alb", "hy": "arm", "hye": "arm",
+                "eu": "baq", "eus": "baq", "fa": "per", "fas": "per", "ka": "geo", "kat": "geo", "mk": "mac",
+                "mkd": "mac", "ms": "may", "msa": "may", "my": "bur", "mya": "bur", "cy": "wel", "cym": "wel",
+                "bo": "tib", "bod": "tib"}
 
 
 def _lang(code: str) -> str:

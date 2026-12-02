@@ -161,11 +161,18 @@ MAKEMKV_URL = "https://www.makemkv.com/download/"
 
 
 def find_makemkv(cfg: dict) -> str | None:
-    """makemkvcon: where the settings say, else the usual install folders, else on PATH."""
+    """makemkvcon: where the settings say, else the usual install folders, else on PATH.
+
+    The setting can point at MakeMKV's own window program (makemkv.exe) or its folder by
+    mistake. Running makemkv.exe opens the MakeMKV window instead of ripping (issue #39),
+    so only a makemkvcon program counts: from a wrong file, its folder's makemkvcon is used."""
     cands = []
     if cfg.get("makemkvcon_path"):
-        p = Path(cfg["makemkvcon_path"])
-        cands += [p, p.with_name("makemkvcon64.exe"), p.with_name("makemkvcon.exe")]
+        p = Path(str(cfg["makemkvcon_path"]).strip().strip('"'))
+        folder = p if p.is_dir() else p.parent
+        if not p.is_dir() and p.name.lower().startswith("makemkvcon"):
+            cands.append(p)
+        cands += [folder / "makemkvcon64.exe", folder / "makemkvcon.exe", folder / "makemkvcon"]
     for base in (r"C:\Program Files (x86)\MakeMKV", r"C:\Program Files\MakeMKV"):
         cands += [Path(base) / "makemkvcon64.exe", Path(base) / "makemkvcon.exe"]
     for c in cands:
@@ -326,7 +333,7 @@ SAVE_PHASES = {5024, 5017}  # PRGT "Saving all titles to MKV files" / PRGC "Savi
 
 
 def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
-                on_progress=None, device: str = "", on_phase=None) -> tuple[int, str]:
+                on_progress=None, device: str = "", on_phase=None, timeout: float = 0) -> tuple[int, str]:
     """Run makemkvcon in robot mode. on_progress(fraction) gets the saving progress only: before it
     saves, every `mkv` run opens and analyses the whole disc again, and MakeMKV's progress bar runs
     through that too (that's how a rip could sit at 83% with nothing written). on_phase(name) gets
@@ -339,6 +346,12 @@ def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     end_with_us(proc)
+    if timeout:  # e.g. listing the drives: don't wait forever on a drive that's stuck on a bad disc
+        # Linux owns the rip through a supervisor: let it stop the whole process group.
+        stop = proc.terminate if sys.platform.startswith("linux") else proc.kill
+        killer = threading.Timer(timeout, lambda: proc.poll() is None and stop())
+        killer.daemon = True
+        killer.start()
     if device:
         PROCS[device] = proc
     lines = []
@@ -374,6 +387,8 @@ def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
             if fh:
                 fh.write(line + "\n")
     finally:
+        if timeout:
+            killer.cancel()
         proc.wait()
         proc.stdout.close()
         if device:
@@ -410,22 +425,33 @@ def windows_drives() -> list[dict] | None:
 
 
 _LINUX_AUDIO_DRIVES: dict[str, dict] = {}
+_LAST_WINDOWS_DRIVES: list[dict] | None = None
 
 
 def scan_drives(cfg: dict) -> list[dict]:
     """Optical drives and their media, using the OS's cached information when available.
     Falls back to MakeMKV's drive list when native discovery is unavailable."""
+    global _LAST_WINDOWS_DRIVES
     drives = None
     if os.name == "nt":
         drives = windows_drives()
         if drives is None:  # PowerShell can be slow while drives are busy; try once more
             drives = windows_drives()
+        if drives is not None:
+            _LAST_WINDOWS_DRIVES = [dict(d) for d in drives]
+        elif _LAST_WINDOWS_DRIVES is not None:
+            # Windows answered before: keep its last list rather than asking MakeMKV, which opens
+            # every drive (and can sit waiting on a busy one) and lists a drive whose letter is
+            # hidden for a moment as \\Device\\CdRom0, a drive that doesn't exist
+            drives = [dict(d) for d in _LAST_WINDOWS_DRIVES]
     elif sys.platform.startswith("linux"):
         import linux_support
         drives = linux_support.scan_drives()
     if drives is None:
-        _, out = run_makemkv(cfg, ["--cache=1", "info", "disc:9999"])
+        _, out = run_makemkv(cfg, ["--cache=1", "info", "disc:9999"], timeout=120)
         drives = parse_drives(out)
+        if os.name == "nt" and any(re.fullmatch(r"[A-Za-z]:", d["device"]) for d in drives):
+            drives = [d for d in drives if re.fullmatch(r"[A-Za-z]:", d["device"])]
     if cfg.get("drives"):
         normal = (lambda d: d.upper().rstrip("\\")) if os.name == "nt" else os.path.realpath
         wanted = {normal(d) for d in cfg["drives"]}
@@ -486,6 +512,42 @@ def drive_locked(cfg: dict, device: str) -> bool:
         return False
 
 
+def same_disc_elsewhere(cfg: dict, drive: dict, busy: set) -> bool:
+    """A drive without a letter holding the disc another drive is ripping right now (in this window
+    or another): Windows hides a busy drive's letter for a moment, and MakeMKV then lists it as
+    \\Device\\CdRom0. Drives with letters are never second-guessed."""
+    label = drive.get("disc_label") or ""
+    if not label or re.fullmatch(r"[A-Za-z]:", drive["device"]):
+        return False
+    if any(STATUS.get(b, {}).get("label") == label for b in busy if b != drive["device"]):
+        return True
+    try:
+        for p in Path(cfg["output_root"]).glob(".ripping_*.lock"):
+            if p == lock_path(cfg, drive["device"]) or time.time() - p.stat().st_mtime >= LOCK_STALE:
+                continue
+            if json.loads(p.read_text(encoding="utf-8") or "{}").get("disc_label") == label:
+                return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def clear_stale_locks(cfg: dict) -> int:
+    """Remove lock files left by a Shelfrip that was closed mid-rip (no heartbeat for a while)."""
+    n = 0
+    try:
+        for p in Path(cfg["output_root"]).glob(".ripping_*.lock"):
+            try:
+                if time.time() - p.stat().st_mtime >= LOCK_STALE:
+                    p.unlink()
+                    n += 1
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return n
+
+
 def acquire_lock(cfg: dict, drive: dict) -> Path | None:
     """Claim a drive across every running copy of this script. None if taken."""
     p = lock_path(cfg, drive["device"])
@@ -536,9 +598,11 @@ def eject(device: str) -> None:
         return
     ps = (f"(New-Object -ComObject Shell.Application).Namespace(17)"
           f".ParseName('{m.group(1).upper()}:').InvokeVerb('Eject')")
-    subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                   capture_output=True,
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=60,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        log(f"{m.group(1).upper()}: the drive didn't answer the eject within a minute")
 
 
 def append_history(cfg: dict, row: dict) -> None:
@@ -826,6 +890,8 @@ def record_disc_metadata(cfg: dict, device: str, disc: dict, out_dir: Path) -> N
     fp = discdb.fingerprint(root)
     if fp:
         disc.update(content_hash=fp["content_hash"], disc_layout=fp["layout"])
+        if fp.get("legacy_hash"):
+            disc["legacy_hash"] = fp["legacy_hash"]
     scanner = disc_scanner(cfg)
     if scanner:
         scan_manifest(scanner, root, out_dir, device)
@@ -875,6 +941,20 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         scan_secs = time.time() - scan_start
         (out_dir / "makemkv_info.txt").write_text(info, encoding="utf-8")
         disc = parse_disc_info(info)
+    if not disc["titles"] and not st.get("cancel"):
+        # nothing to rip: stop here rather than start MakeMKV on a disc it couldn't open
+        problem = makemkv_problem(info)
+        msg = ("Nothing was ripped: MakeMKV couldn't read any titles"
+               + (f" (it said: {problem})" if problem else "")
+               + ". Clean the disc or try another drive, then rip it again.")
+        log(f"{device} [{label}] {msg}")
+        append_history(cfg, {
+            "finished": dt.datetime.now().isoformat(timespec="seconds"), "drive": device, "disc_label": label,
+            "folder": str(out_dir), "titles_saved": 0, "titles_failed": 0,
+            "minutes": (dt.datetime.now() - started).seconds // 60, "status": "check",
+        })
+        st.update(state="check", pct=0, message=msg, phase="", cancel=False)
+        return {}
     import ripfiles
     if ripfiles.unclash(disc):
         log(f"{device} [{label}] MakeMKV's file name template gives several titles the same file name; "
@@ -1231,6 +1311,13 @@ def rip_loaded(cfg: dict, busy: set[str], finished: dict[str, str],
                 for cb in ON_LOW_SPACE:
                     cb(short)
             STATUS[dev] = {"label": d["disc_label"], "state": "low_space", "message": short}
+            continue
+        if same_disc_elsewhere(cfg, d, busy):
+            # a busy drive can briefly lose its letter and show up again as \\Device\\CdRom0:
+            # that's the same disc, already being ripped, not a new drive
+            if finished.get(dev) != d["disc_label"]:
+                log(f"{dev} [{d['disc_label']}] is the disc already being ripped in another drive, skipping.")
+            finished[dev] = d["disc_label"]
             continue
         lock = acquire_lock(cfg, d)
         if lock is None:

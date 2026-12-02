@@ -103,16 +103,17 @@ class Fingerprints(unittest.TestCase):
                 self.assertEqual(discdb.fingerprint(str(root)),
                                  {"content_hash": expected, "layout": layout, "files": len(files)})
 
-    def test_dvd_preserves_existing_hashes_including_non_video_files(self):
+    def test_dvd_preserves_legacy_hash_for_non_video_files(self):
         import hashlib
         import struct
         dvd = self.root / "VIDEO_TS"
         dvd.mkdir()
         (dvd / "README.txt").write_bytes(b"extra")
         (dvd / "VIDEO_TS.IFO").write_bytes(b"abc")
-        expected = hashlib.md5(struct.pack("<QQ", 5, 3), usedforsecurity=False).hexdigest().upper()
+        legacy = hashlib.md5(struct.pack("<QQ", 5, 3), usedforsecurity=False).hexdigest().upper()
+        expected = hashlib.md5(struct.pack("<Q", 3), usedforsecurity=False).hexdigest().upper()
         self.assertEqual(discdb.fingerprint(str(self.root)),
-                         {"content_hash": expected, "layout": "dvd", "files": 2})
+                         {"content_hash": expected, "legacy_hash": legacy, "layout": "dvd", "files": 1})
 
     def test_lowercase_disc_directories_and_missing_or_unreadable_disc(self):
         dvd = self.root / "video_ts"
@@ -182,16 +183,23 @@ class Scanner(unittest.TestCase):
         self.assertNotIn(self.device, rip_all.PROCS)
 
     def test_rip_pipeline_persists_the_mounted_disc_fingerprint(self):
+        (self.mount / "VIDEO_TS/README.txt").write_bytes(b"extra")
+        def run(cfg, args, *unused, **kwargs):
+            if args[1] == "mkv":
+                (Path(args[-1]) / "t00.mkv").write_bytes(b"ripped")
+            return 0, 'TINFO:0,9,0,"0:20:00"\nTINFO:0,11,0,"6"\nTINFO:0,27,0,"t00.mkv"\n'
         cfg = {**rip_all.DEFAULT_CONFIG, "output_root": str(self.out), "retry_failed_titles": False,
                "skip_duplicate_features": False, "eject_when_done": False}
         with patch.object(discdb, "mounted_root", return_value=str(self.mount)), \
-                patch.object(rip_all, "run_makemkv", return_value=(0, "")), \
+                patch.object(rip_all, "run_makemkv", side_effect=run), \
                 patch.object(rip_all, "disc_scanner", return_value=None):
             info = rip_all.rip_disc(cfg, {"device": self.device, "disc_label": "TEST", "drive_name": "Test DVD"})
         saved = next(self.out.glob("*/disc_info.json"))
         expected = discdb.fingerprint(str(self.mount))["content_hash"]
         self.assertEqual(info["content_hash"], expected)
         self.assertEqual(json.loads(saved.read_text())["content_hash"], expected)
+        self.assertEqual(json.loads(saved.read_text())["legacy_hash"],
+                         discdb.fingerprint(str(self.mount))["legacy_hash"])
 
     def test_failure_invalid_output_and_timeout_do_not_publish_partial_manifests(self):
         for body in ("Path(sys.argv[3]).write_text('{}'); sys.exit(2)",

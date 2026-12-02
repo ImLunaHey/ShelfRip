@@ -1285,13 +1285,18 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
         runtimes = []
         warnings.append(f"Episode lengths on the disc don't match {db_src}'s runtimes, so the disc's own lengths were used.")
     length_src = db_src if runtimes else "the other episodes"
+    typical = 0
     if len(peers) >= 3:
-        runtimes, length_src = [statistics.median(peers)], "other discs of this show"
+        # other discs give the usual length, but keep TMDB's runtimes too: a longer finale (GoT s02e10,
+        # 64 min against a usual 54) still counts as an episode
+        typical = statistics.median(peers)
+        runtimes = sorted({r for r in runtimes if abs(r - typical) <= 0.3 * typical} | {typical})
+        length_src = "other discs of this show"
     if not runtimes and singles:
         med = statistics.median(singles)
         cluster = [d for d in singles if abs(d - med) <= tol(med)]
         runtimes = [statistics.median(cluster)] if cluster else [med]
-    typical = statistics.median(runtimes) if runtimes else 0
+    typical = typical or (statistics.median(runtimes) if runtimes else 0)
 
     episode_titles, items, notes, odd = [], [], {}, {}
     for t in sorted(titles, key=lambda t: t["title_id"]):
@@ -1347,9 +1352,14 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
             last = max(tmdb_eps)
             absolute = min(nxt) > 1          # e.g. One Piece: season 3 runs e78-e91
             start = next_ep if absolute else max(1, next_ep - last)
+            # carry on after what the library and other waiting discs already have of that season,
+            # so the next box-set part doesn't start again at e01 (Fairy Tail Part 6, 2026-11-27)
+            have_new = episodes_in_library(lib, tid, norm(title), season + 1)
             claimed_new = episodes_claimed_by_plans(rip_root, folder, show_key, season + 1)
-            if claimed_new:
-                start = max(start, max(claimed_new) + 1)
+            if have_new or claimed_new:
+                start = max(start, max(have_new | claimed_new) + 1)
+            if have_new:
+                source += f"; library already has S{season + 1:02d} up to e{max(have_new):02d}"
             warnings.append(f"TMDB's season {season} ends at e{last:02d}, so the disc label's season numbering "
                             f"doesn't match TMDB's. Numbered as TMDB season {season + 1} from e{start:02d}: check the "
                             f"first episode on the disc case and set Season and First episode if it's wrong.")
@@ -1909,14 +1919,17 @@ def apply_discdb(plan: dict, known: dict, tmdb: TMDB | None) -> None:
                      note=f"another copy of s{key[0]:02d}e{key[1]:02d} (per {src})")
         seen_eps.add(key)
     for i in plan["items"]:
+        odd = i["role"] == "extra" and "doesn't fit an episode" in (i.get("note") or "")
         twin = next((n for n in numbered if abs(i["duration_seconds"] - n["duration_seconds"]) <= 1), None) \
-            if i["role"] == "episode" and not i.get("db_numbered") else None
+            if (i["role"] == "episode" or odd) and not i.get("db_numbered") else None
         if twin:
             # named after the episode it copies, not the next episode number it was given before
             i.update(action="skip", name=f"Probably a Copy of s{twin['season']:02d}e{twin['episode']:02d}",
                      note=f"same length as an episode {src} identified: probably a copy")
+            i.pop("category", None)
     if plan["kind"] == "tv" and numbered:
-        plan["warnings"] = [w for w in plan["warnings"] if "Assumed Season 1" not in w]
+        plan["warnings"] = [w for w in plan["warnings"]
+                            if "Assumed Season 1" not in w and not w.startswith("No episode-length titles")]
 
 
 # --------------------------------------------------------------------------- main

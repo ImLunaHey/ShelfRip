@@ -564,6 +564,25 @@ class RipDisc(unittest.TestCase):
         identify.apply_discdb(plan, {"pairs": pairs, "src_name": "TheDiscDB"}, None)
         self.assertEqual([(i["action"], i["name"]) for i in plan["items"]][1], ("skip", "Probably a Copy of s02e01"))
 
+    def test_finale_too_long_for_the_usual_episode(self):
+        """GoT S2 D4 (4K): s02e10 runs 63 min against a usual 54, so it and its copy were planned as
+        extras ("doesn't fit an episode") with a "no episode-length titles" warning, though TheDiscDB
+        then numbered it."""
+        odd = lambda src: {"source": src, "role": "extra", "action": "move", "duration_seconds": 3809,
+                           "name": "Extra 01", "category": "Featurettes", "dest_dir": "S",
+                           "note": "63:29 doesn't fit an episode (about 54 min per other discs of this show), so it's treated as an extra."}
+        plan = {"kind": "tv", "title": "Game of Thrones", "year": "2011", "library_dir": "TV\\GoT",
+                "warnings": ["No episode-length titles found. This may be a bonus disc."],
+                "items": [odd("t01.mkv"), odd("t17.mkv")]}
+        pairs = {"t01.mkv": {"itemType": "Episode", "season": "2", "episode": "10", "description": ""}}
+        identify.apply_discdb(plan, {"pairs": pairs, "src_name": "TheDiscDB"}, None)
+        a, b = plan["items"]
+        self.assertEqual((a["role"], a["episode"], a["action"]), ("episode", 10, "move"))
+        self.assertEqual((b["action"], b["name"]), ("skip", "Probably a Copy of s02e10"))
+        self.assertNotIn("doesn't fit", b["note"])
+        self.assertNotIn("category", b)
+        self.assertEqual(plan["warnings"], [])
+
     def test_drive_lost_detection(self):
         self.assertTrue(rip_all.drive_lost('MSG:5010,0,0,"Failed to open disc","Failed to open disc"'))
         self.assertFalse(rip_all.drive_lost('MSG:2003,0,1,"Error \'Scsi error - MEDIUM ERROR\' occurred while reading"'))

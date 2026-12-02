@@ -192,10 +192,15 @@ def identify_disc(dev: str, label: str, cfg: dict) -> dict | None:
     root = discdb.mounted_root(dev)
     fp = discdb.fingerprint(root) if root else None
     h = (fp or {}).get("content_hash")
-    if h and catalog.DB_PATH.exists():
+    hashes = list(dict.fromkeys(filter(None, (h, (fp or {}).get("legacy_hash")))))
+    if hashes and catalog.DB_PATH.exists():
         con = catalog.connect()
         try:
-            row = con.execute("SELECT * FROM discs WHERE content_hash = ? ORDER BY filed_at DESC LIMIT 1", (h,)).fetchone()
+            row = None
+            for candidate in hashes:
+                row = con.execute("SELECT * FROM discs WHERE content_hash = ? ORDER BY filed_at DESC LIMIT 1", (candidate,)).fetchone()
+                if row is not None:
+                    break
             if row:
                 eps = [(r["season"], e) for r in con.execute(
                     "SELECT * FROM titles WHERE disc_id = ? AND kept = 1 AND role = 'episode'", (row["id"],))
@@ -314,6 +319,7 @@ class Ripper:
         self._watched = 0.0
         self._upkeep = 0.0
         self._told_folder = ""
+        self._locks_checked = False
         self.beat = time.time()
         rip_all.ON_DONE.append(self.after_rip)
         rip_all.ON_LOW_SPACE.append(lambda why: notify("Rip folder is full", why))
@@ -357,6 +363,13 @@ class Ripper:
                     self.wake.clear()
                     continue
                 self._told_folder = ""
+                if not self._locks_checked:  # left by a Shelfrip that was closed mid-rip
+                    self._locks_checked = True
+                    try:
+                        if rip_all.clear_stale_locks(self.cfg):
+                            rip_all.log("Removed drive lock files left by a rip that didn't finish")
+                    except Exception:
+                        pass
                 try:
                     drives = rip_all.scan_drives(self.cfg)
                     if self.stopping.is_set():
