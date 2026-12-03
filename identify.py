@@ -121,7 +121,7 @@ NUMBER_WORDS = {w: i for i, w in enumerate(
 
 # --------------------------------------------------------------------------- utils
 
-PLANNER_VERSION = 12  # bump when naming improves, so untouched proposals get redone
+PLANNER_VERSION = 13  # bump when naming improves, so untouched proposals get redone
 
 
 # Settings you fill in yourself: added to config.json (empty) if they're missing, so you can see where they go
@@ -817,22 +817,37 @@ def ripped_titles(folder: Path, disc: dict) -> list[dict]:
     return out
 
 
+def _different_content(a: dict, b: dict) -> bool:
+    """Two titles of the same length that the disc says show different video: a Blu-ray's playlists
+    playing different clips, or DVD titles with different cell maps or chapter counts. Short extras
+    often run to the same second (GoT S2's history pieces), so length alone doesn't make a copy."""
+    import dupes
+    ca, cb = dupes._clips(a), dupes._clips(b)
+    if ca and cb:
+        return ca != cb
+    if ca is None and cb is None and dupes._seg(a) and dupes._seg(b):
+        return (dupes._seg(a), a.get("chapters")) != (dupes._seg(b), b.get("chapters"))
+    return False
+
+
 def mark_duplicates(titles: list[dict]) -> None:
-    """Blu-rays often list the same clip twice (a playlist and its raw .m2ts). Keep the playlist."""
-    seen: dict[int, dict] = {}
+    """Blu-rays often list the same clip twice (a playlist and its raw .m2ts). Keep the playlist.
+    Same length (and size) is a copy unless the disc's segment map shows different video."""
+    seen: list[dict] = []
     def prefer(t: dict) -> tuple:
         is_raw_clip = str(t.get("source_file", "")).lower().endswith(".m2ts")
         return (is_raw_clip, t["title_id"])
 
     for t in sorted(titles, key=prefer):
         d, size = t.get("duration_seconds", 0), t.get("size_bytes", 0)
-        twin = next((o for k, o in seen.items() if abs(k - d) <= 1 and
+        twin = next((o for o in seen if abs(o.get("duration_seconds", 0) - d) <= 1 and
                      (not size or not o.get("size_bytes") or
-                      abs(o["size_bytes"] - size) <= 0.02 * max(size, o["size_bytes"]))), None)
+                      abs(o["size_bytes"] - size) <= 0.02 * max(size, o["size_bytes"]))
+                     and not _different_content(t, o)), None)
         if twin is not None and d >= 20:
             t["_duplicate_of"] = twin["output_file"]
         else:
-            seen.setdefault(d, t)
+            seen.append(t)
 
 
 def looks_like_tv(titles: list[dict], label_info: dict, lib_show: dict | None) -> bool:
@@ -1520,6 +1535,38 @@ def skip_clutter(items: list[dict], title: str = "") -> None:
                 it["name"] = f"{guess} ({mmss(d)})"
 
 
+def skip_extra_play_alls(items: list[dict], titles: list[dict]) -> None:
+    """A Blu-ray "Play All" of extras (GoT S2 D4's Character Profiles, Deleted Scenes, Histories &
+    Lore) plays clips that are also titles of their own. When every one of its clips is in an extra
+    that's kept, it's set to Skip: nothing is lost, and the extras are filed one by one."""
+    import dupes
+    by_src = {it.get("source"): it for it in items}
+    clips_of = {}
+    for t in titles:
+        it = by_src.get(t.get("output_file"))
+        c = dupes._clips(t)
+        if it is not None and c:
+            clips_of[t["output_file"]] = (c, t)
+    for src, (clips, t) in clips_of.items():
+        it = by_src[src]
+        if it.get("role") not in ("extra", "play_all") or it.get("action") != "move" or len(set(clips)) < 2:
+            continue
+        mine = set(clips)
+        pieces = [by_src[s2] for s2, (c2, _t2) in clips_of.items() if s2 != src and set(c2) < mine
+                  and by_src[s2].get("role") == "extra" and by_src[s2].get("action") == "move"]
+        covered = {c for o in pieces for c in clips_of[o["source"]][0]}
+        if len(pieces) < 2 or covered != mine:
+            continue
+        total = sum(clips_of[o["source"]][1].get("duration_seconds", 0) for o in pieces)
+        d = t.get("duration_seconds", 0)
+        if total < 0.9 * d - 5:  # the pieces must add up to it (they may overlap a little, never fall short)
+            continue
+        it["action"] = "skip"
+        it["note"] = f"a Play All of {len(pieces)} extras that are kept as titles of their own"
+        if PLACEHOLDER.match(str(it.get("name") or "")):
+            it["name"] = f"Probably Play All ({mmss(d)})"
+
+
 def skip_scenes(plan: dict, titles: list[dict]) -> None:
     """Movie discs that also list every scene as its own title: set those unnamed scene titles to Skip.
     Everything in them is in the feature being filed. Same rules as dupes.scene_pieces (used before ripping)."""
@@ -1655,6 +1702,10 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
     name_copies(plan["items"])  # Shelfrip's own "Probably a Copy (…, t03)" stays as written
     if cfg.get("skip_clutter", True):
         skip_clutter(plan["items"], plan.get("title") or "")
+        try:
+            skip_extra_play_alls(plan["items"], titles)
+        except Exception as exc:
+            print(f"    (couldn't check for Play Alls of extras: {exc})")
         try:
             skip_scenes(plan, titles)
         except Exception as exc:

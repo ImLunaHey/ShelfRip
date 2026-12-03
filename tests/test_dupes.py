@@ -548,6 +548,20 @@ class RipDisc(unittest.TestCase):
         self.assertTrue(any("bonus disc" in w for w in warnings))
         self.assertFalse(any("wrong movie" in w for w in warnings))
 
+    def test_same_length_extras_with_different_clips_arent_copies(self):
+        """GoT S2 D4: short history pieces running to the same second were noted "(duplicate)" and
+        skipped, though each plays its own clip."""
+        a = title(1, 95, "100", 200_000_000, src="00100.mpls")
+        b = title(2, 95, "101", 200_000_000, src="00101.mpls")
+        raw = title(3, 95, "", 200_000_000, src="00100.m2ts")  # a's raw clip: a real copy
+        dvd1 = title(4, 300, "1-4", 500_000_000, src="VTS_01_0.IFO")
+        dvd2 = title(5, 300, "1-6", 500_000_000, src="VTS_01_0.IFO")
+        dvd3 = title(6, 300, "1-4", 500_000_000, src="VTS_01_0.IFO")
+        titles = [a, b, raw, dvd1, dvd2, dvd3]
+        identify.mark_duplicates(titles)
+        self.assertEqual([t.get("_duplicate_of") for t in titles],
+                         [None, None, "title_t01.mkv", None, None, "title_t04.mkv"])
+
     def test_skipped_copies_name_what_they_copy(self):
         items = [{"source": "a", "role": "extra", "name": "Tunnel Scene", "action": "move"},
                  {"source": "b", "role": "extra", "name": "Probably a Copy (1m31s, t12)", "action": "skip",
@@ -586,6 +600,57 @@ class RipDisc(unittest.TestCase):
     def test_drive_lost_detection(self):
         self.assertTrue(rip_all.drive_lost('MSG:5010,0,0,"Failed to open disc","Failed to open disc"'))
         self.assertFalse(rip_all.drive_lost('MSG:2003,0,1,"Error \'Scsi error - MEDIUM ERROR\' occurred while reading"'))
+
+
+
+class ExtraPlayAlls(unittest.TestCase):
+    def test_play_all_of_kept_extras_is_skipped(self):
+        """GoT S2 D4: "Character Profiles - Play All" (clips 74-80) and "Deleted Scenes - Play All"
+        (82-85) next to every profile and scene as a title of its own."""
+        rows = [(5, 942, "74,75,76,77,78,79,80", "00328.mpls"), (8, 369, "85,83,84,82", "00320.mpls"),
+                (0, 225, "52,51", "00020.mpls"), (7, 1876, "81", "00325.mpls")]
+        rows += [(10 + k, 122 + k, str(80 - k), f"{80 - k:05d}.m2ts") for k in range(7)]
+        rows += [(24 + k, 90 + k, str(85 - k), f"{85 - k:05d}.m2ts") for k in range(3)]  # 82 isn't ripped on its own
+        rows += [(20, 112, "52", "00052.m2ts")]
+        titles = [{"title_id": tid, "duration_seconds": d, "segments": seg, "source_file": src,
+                   "output_file": f"t{tid:02d}.mkv"} for tid, d, seg, src in rows]
+        items = [{"source": t["output_file"], "role": "extra", "action": "move", "name": f"Name {t['title_id']}",
+                  "duration_seconds": t["duration_seconds"]} for t in titles]
+        by = {it["source"]: it for it in items}
+        by["t20.mkv"]["action"] = "skip"  # a skipped piece: its Play All stays
+        identify.skip_extra_play_alls(items, titles)
+        self.assertEqual(by["t05.mkv"]["action"], "skip")
+        self.assertIn("Play All of 7 extras", by["t05.mkv"]["note"])
+        self.assertEqual(by["t08.mkv"]["action"], "move")  # clip 82 is only in the Play All
+        self.assertEqual(by["t00.mkv"]["action"], "move")
+        self.assertEqual(by["t07.mkv"]["action"], "move")
+        self.assertEqual(sum(it["action"] == "move" for it in items), len(items) - 2)
+
+
+class KickAss(unittest.TestCase):
+    def test_dvd_named_from_its_label(self):
+        """Feedback #18 (1.1.0): a Kick-Ass DVD ("Kick-Ass-a1_t06.mkv") was left with MakeMKV's names.
+        Whatever its label, it's found on TMDB and named."""
+        class T:
+            def search(self, kind, q):
+                return [{"id": 23483, "title": "Kick-Ass", "release_date": "2010-03-26", "popularity": 30}] \
+                    if kind == "movie" and identify.norm(q) == "kick ass" else []
+
+            def movie(self, mid):
+                return {"id": mid, "title": "Kick-Ass", "runtime": 117, "release_date": "2010-03-26"}
+        for label, name in (("KICK_ASS", "Kick-Ass-a1"), ("Kick-Ass-a1", ""), ("KICKASS", ""), ("KICK_ASS_A1", "")):
+            f = TMP / "rip" / f"{label}__20261101-000000"
+            f.mkdir(parents=True)
+            ts = []
+            for i, d in enumerate((7020, 1200, 600)):
+                ts.append({"title_id": i, "duration_seconds": d, "size_bytes": d * 1_000_000 + i, "segments": f"1-{i + 2}",
+                           "chapters": 5, "source_file": "", "output_file": f"{name or label}_t{i:02d}.mkv",
+                           "streams": [{"type": "Video", "resolution": "720x480"}, {"type": "Audio", "lang3": "eng"}]})
+                (f / ts[-1]["output_file"]).touch()
+            (f / "disc_info.json").write_text(json.dumps({"disc_label": label, "name": name, "titles": ts}))
+            plan = identify.plan_folder(f, TMP / "rip", T(), {"movies": [], "shows": []}, identify.load_config())
+            self.assertEqual((plan["kind"], plan["title"], plan["items"][0]["name"]),
+                             ("movie", "Kick-Ass", "Kick-Ass (2010) {tmdb-23483}"), label)
 
 
 if __name__ == "__main__":

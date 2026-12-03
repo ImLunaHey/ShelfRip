@@ -705,7 +705,10 @@ function setType(p, it, v){
     const used = p.items.filter(o => o !== it && o.role === "episode" && (o.season||0) === season)
                         .flatMap(o => o.episodes || [o.episode]);
     const n = Math.max(0, ...used) + 1;
-    const tail = was === "extra" ? it.name : epTail(it.name);
+    // an extra keeps its name as the episode title, but a name that already has the show and an
+    // episode number (an episode's copy planned as an extra) keeps only its title, not all of it twice
+    const tail = epTail(it.name) || (was === "extra" && !/^(Extra \d+ \(|Unused clip|Probably )/i.test(it.name || "")
+                                     && !/ - s\d+e\d+/i.test(it.name || "") ? it.name : "");
     Object.assign(it, {role:"episode", season, episode:n, episodes:[n]});
     delete it.category;
     it.name = `${prefix} - s${pad(season)}e${pad(n)}` + (tail ? ` - ${safe(tail)}` : "");
@@ -1010,10 +1013,12 @@ function wire(p, i){
     const d = n.parentElement.querySelector(".dest"); if (d && it.action !== "skip") d.textContent = destOf(p, it);
   });
   // Typed a different sNNeNN into a name? Look the episode up on TMDB and use its title.
+  // Only when the number changed: a title typed over TMDB's (another dub's names, #17) is kept.
   const lookupName = async (input, apply) => {
-    const m = input.value.match(/ - s(\d+)e(\d+)(?!\d|-e)/i);
+    const re = / - s(\d+)e(\d+)(?!\d|-e)/i, m = input.value.match(re), was = input.defaultValue.match(re);
     if (!m) return;
     const season = +m[1], ep = +m[2];
+    if (was && +was[1] === season && +was[2] === ep) return;
     try {
       const r = await api("/api/epnames", {folder:p.folder, plan:{title:p.title, year:p.year, tmdb_id:p.tmdb_id}, season, episodes:[ep]});
       const full = r.names[ep];
