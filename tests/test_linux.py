@@ -325,6 +325,39 @@ class Processes(unittest.TestCase):
                     self.assertEqual(health._makemkv_pids(), [])
 
 
+class ActiveImports(unittest.TestCase):
+    def test_imports_require_exit_confirmation_and_block_updates(self):
+        import app
+        import importer
+        for state in ("running", "naming"):
+            for route in ("/api/restart", "/api/quit", "/api/update"):
+                with self.subTest(state=state, route=route), \
+                        patch.object(app, "RIPPER", Mock(busy=set())), \
+                        patch.dict(app.review.JOBS, {}, clear=True), \
+                        patch.dict(importer.JOBS, {"source": {"state": state}}, clear=True), \
+                        patch.object(app, "UPDATE", {"installer": "test", "can_install": True}), \
+                        patch.object(app.threading, "Timer") as timer, \
+                        patch.object(app.threading, "Thread") as thread:
+                    handler = object.__new__(app.Handler)
+                    handler.path, handler.headers = route, {}
+                    handler.body = lambda: {}
+                    handler.send = Mock()
+                    handler.do_POST()
+                    response = handler.send.call_args.args[1]
+                    if route == "/api/update":
+                        self.assertIn("Still working on source", response["error"])
+                    else:
+                        self.assertEqual(response, {"busy": ["source"]})
+                    timer.assert_not_called()
+                    thread.assert_not_called()
+                    with patch.object(app, "os", Mock(name="posix")), patch.object(app.rip_all, "log"):
+                        self.assertFalse(app._confirm_exit(True))
+                        self.assertTrue(app._confirm_exit(False))
+        with patch.object(app, "RIPPER", None), patch.dict(app.review.JOBS, {}, clear=True), \
+                patch.dict(importer.JOBS, {"source": {"state": "named"}}, clear=True):
+            self.assertEqual(app.active_jobs(), [])
+
+
 @unittest.skipUnless(sys.platform.startswith("linux"), "Linux application smoke test")
 class Application(unittest.TestCase):
     def test_desktop_actions_reject_cross_origin_requests(self):

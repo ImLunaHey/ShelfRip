@@ -147,6 +147,30 @@ class Fingerprints(unittest.TestCase):
         self.assertEqual(query.call_args.args[1], {"h": fingerprint["content_hash"]})
 
 
+class ScannerDiscovery(unittest.TestCase):
+    def test_default_scanner_is_optional_on_every_platform(self):
+        self.assertEqual(rip_all.DEFAULT_CONFIG["thediscdb_scan_path"], "")
+        for platform, name in (("nt", "thediscdb-scan.exe"), ("posix", "thediscdb-scan")):
+            with self.subTest(platform=platform), \
+                    patch.object(rip_all, "os", SimpleNamespace(name=platform)), \
+                    patch.object(rip_all.shutil, "which", return_value=None) as which, \
+                    patch.object(discdb, "mounted_root", return_value="disc"), \
+                    patch.object(discdb, "fingerprint", return_value=None), \
+                    patch.object(rip_all, "log") as log:
+                rip_all.record_disc_metadata(rip_all.DEFAULT_CONFIG, "drive", {}, Path("rip"))
+                self.assertEqual([call.args[0] for call in which.call_args_list],
+                                 [str(rip_all.HERE / "tools" / name), name])
+                log.assert_not_called()
+
+    def test_bundled_scanner_precedes_path_and_explicit_path_overrides_both(self):
+        with patch.object(rip_all.shutil, "which", return_value="bundled") as which:
+            self.assertEqual(rip_all.disc_scanner(rip_all.DEFAULT_CONFIG), "bundled")
+            self.assertEqual(which.call_count, 1)
+        with patch.object(rip_all.shutil, "which", return_value=None) as which:
+            self.assertIsNone(rip_all.disc_scanner({"thediscdb_scan_path": "custom-scanner"}))
+            which.assert_called_once_with("custom-scanner")
+
+
 @unittest.skipUnless(sys.platform.startswith("linux"), "Native Linux scanner invocation")
 class Scanner(unittest.TestCase):
     def setUp(self):

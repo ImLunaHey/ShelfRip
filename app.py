@@ -627,9 +627,16 @@ _EXIT_LOCK = threading.Lock()
 STOP_REQUESTED = False
 
 
-def _confirm_exit(ask: bool) -> bool:
+def active_jobs() -> list[str]:
+    import importer
     running = sorted(RIPPER.busy) if RIPPER else []
     running += [k for k, j in review.JOBS.items() if j.get("state") == "running"]
+    running += [k for k, j in importer.JOBS.items() if j.get("state") in ("running", "naming")]
+    return running
+
+
+def _confirm_exit(ask: bool) -> bool:
+    running = active_jobs()
     if running and ask and os.name == "nt":
         import ctypes
         u32 = ctypes.WinDLL("user32")
@@ -1094,9 +1101,7 @@ def install_update() -> None:
             with review.LOCK:
                 review.UPDATING = True
             def ensure_idle():
-                import importer
-                if ((RIPPER and RIPPER.busy) or any(j.get("state") == "running" for j in review.JOBS.values())
-                        or any(j.get("state") == "running" for j in importer.JOBS.values())):
+                if active_jobs():
                     raise ValueError("Work started before the update. Try again after it finishes.")
             ensure_idle()
             entry = linux_update.install(UPDATE, paths.UPDATE_REPO, lambda n: UPDATE.update(got=n), ensure_idle)
@@ -1571,7 +1576,7 @@ class Handler(review.Handler):
         if u.path == "/api/update":
             if not (UPDATE.get("installer") and UPDATE.get("can_install")):
                 return self.send(200, {"error": "There's no update to install."})
-            running = sorted(RIPPER.busy) + [k for k, j in review.JOBS.items() if j.get("state") == "running"]
+            running = active_jobs()
             if running:
                 return self.send(200, {"error": f"Still working on {', '.join(running)}. Update once that's done."})
             if UPDATE.get("step") not in ("downloading", "installing"):
@@ -1626,7 +1631,7 @@ class Handler(review.Handler):
                 save_settings(b.get("values") or {})
                 return self.send(200, {"ok": True, **settings_view()})
             if u.path in ("/api/quit", "/api/restart"):
-                running = sorted(RIPPER.busy) + [k for k, j in review.JOBS.items() if j.get("state") == "running"]
+                running = active_jobs()
                 if running and not b.get("force"):
                     return self.send(200, {"busy": running})
                 self.send(200, {"ok": True})

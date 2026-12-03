@@ -60,7 +60,7 @@ DEFAULT_CONFIG = {
     "watch_poll_seconds": 15,
     # Optional: TheDiscDB's scan tool, to make an upload-ready disc manifest while the disc
     # is mounted. Supply a native scanner implementing the CLI below.
-    "thediscdb_scan_path": str(HERE / "tools" / "thediscdb-scan.exe") if os.name == "nt" else "",
+    "thediscdb_scan_path": "",
 }
 
 # A drive is "in use" while its lock file in output_root is fresh. The rip that
