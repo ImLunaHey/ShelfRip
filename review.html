@@ -1386,7 +1386,7 @@ function titleList(d){
       <td>${t.skip ? `${pick ? "Shelfrip would leave it out" : "left out"}: ${esc(t.skip)}` : esc(t.source || "")}</td></tr>`;
   const order = pick ? ts : kept.concat(ts.filter(t => t.skip));
   return `<details class="titles" data-tdev="${esc(d.device)}" ${pick || OPENT.has(d.device) ? "open" : ""}><summary>What's on this disc: ${ts.length} title${ts.length === 1 ? "" : "s"}, ${pick ? "ticked" : "ripping"} ${kept.length} (${gb(kept.reduce((a, t) => a + (t.size || 0), 0))})</summary>
-    <div class="tscroll"><table><thead><tr>${pick ? "<th></th>" : ""}<th>#</th><th>Length</th><th>Size</th><th>Ch.</th><th>Video</th><th>Audio</th><th>Subs</th><th></th></tr></thead>
+    <div class="tscroll"><table><thead><tr>${pick ? `<th><input type="checkbox" data-pall="${esc(d.device)}" ${pick.size === ts.length ? "checked" : ""} title="Tick or untick every title" aria-label="Tick or untick every title"></th>` : ""}<th>#</th><th>Length</th><th>Size</th><th>Ch.</th><th>Video</th><th>Audio</th><th>Subs</th><th></th></tr></thead>
     <tbody>${order.map(row).join("")}</tbody></table></div></details>`;
 }
 function driveCard(d){
@@ -1484,11 +1484,31 @@ function renderDrives(j){
   const openCard = i => { showTab("review"); setTimeout(() => { const c = $("#c" + i); c && c.scrollIntoView({behavior:"smooth", block:"start"}); }, 50); };
   el.querySelectorAll("[data-open]").forEach(b => b.onclick = () => openCard(+b.dataset.open));
   el.querySelectorAll("[data-review]").forEach(b => b.onclick = () => openCard(discs.findIndex(p => p.folder === b.dataset.review)));
-  el.querySelectorAll("input[data-pdev]").forEach(c => c.onchange = () => {
-    const dev = c.dataset.pdev, d = j.drives.find(x => x.device === dev), ids = picksOf(d), id = +c.dataset.pid;
-    c.checked ? ids.add(id) : ids.delete(id);
+  // After a tick changes: the Rip button's count and the tick-all box (half-ticked when only some are ticked).
+  const syncPick = dev => {
+    const d = j.drives.find(x => x.device === dev), ids = picksOf(d), n = (d.titles||[]).length;
     const b = $(`[data-pick="${CSS.escape(dev)}"]`, el);
     if (b){ b.textContent = pickLabel(d, ids); b.disabled = !ids.size; }
+    const all = $(`input[data-pall="${CSS.escape(dev)}"]`, el);
+    if (all){ all.checked = ids.size === n; all.indeterminate = ids.size > 0 && ids.size < n; }
+    const sum = $(`details[data-tdev="${CSS.escape(dev)}"] > summary`, el);
+    if (sum) sum.textContent = `What's on this disc: ${n} title${n === 1 ? "" : "s"}, ticked ${ids.size} (${gb((d.titles||[]).filter(t => ids.has(t.id)).reduce((a, t) => a + (t.size || 0), 0))})`;
+  };
+  el.querySelectorAll("input[data-pdev]").forEach(c => c.onchange = () => {
+    const dev = c.dataset.pdev, ids = picksOf(j.drives.find(x => x.device === dev)), id = +c.dataset.pid;
+    c.checked ? ids.add(id) : ids.delete(id);
+    syncPick(dev);
+  });
+  el.querySelectorAll("input[data-pall]").forEach(c => {
+    const dev = c.dataset.pall;
+    syncPick(dev);  // shows the half-ticked state after each refresh
+    c.onchange = () => {
+      const d = j.drives.find(x => x.device === dev), ids = picksOf(d);
+      ids.clear();
+      if (c.checked) (d.titles||[]).forEach(t => ids.add(t.id));
+      el.querySelectorAll(`input[data-pdev="${CSS.escape(dev)}"]`).forEach(x => x.checked = c.checked);
+      syncPick(dev);
+    };
   });
   el.querySelectorAll("[data-pick]").forEach(b => b.onclick = async () => {
     const dev = b.dataset.pick, ids = [...(PICK[dev] ? PICK[dev].ids : [])].sort((x, y) => x - y);
