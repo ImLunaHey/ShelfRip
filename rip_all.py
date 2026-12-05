@@ -577,6 +577,63 @@ def heartbeat(p: Path, stop: threading.Event) -> None:
             pass
 
 
+# How long reading a disc's titles may take. A clean disc takes seconds to a few minutes (a big
+# Blu-ray with hundreds of playlists can take 10); one that holds MakeMKV longer than this is
+# scratched or unreadable, and waiting more only ties up the drive (one sat for 19 hours).
+SCAN_TIMEOUT_MINUTES = 30
+
+
+def scan_timeout(cfg: dict) -> float:
+    try:
+        mins = float(cfg.get("scan_timeout_minutes", SCAN_TIMEOUT_MINUTES))
+    except (TypeError, ValueError):
+        mins = SCAN_TIMEOUT_MINUTES
+    return max(0.0, mins) * 60
+
+
+def label_in_drive(device: str) -> str | None:
+    """The volume label of the disc in a drive right now ('' when it's empty), or None when that
+    can't be told without opening the drive (no native drive list here)."""
+    try:
+        if os.name == "nt":
+            drives = windows_drives()
+        elif sys.platform.startswith("linux"):
+            import linux_support
+            drives = linux_support.scan_drives()
+        else:
+            return None
+    except Exception:
+        return None
+    if drives is None:
+        return None
+    for d in drives:
+        if str(d.get("device", "")).upper().rstrip("\\") == str(device).upper().rstrip("\\"):
+            return (d.get("disc_label") or "") if d.get("loaded", True) else ""
+    return None
+
+
+def scan_stuck(cfg: dict, drive: dict, out_dir: Path, started: dt.datetime, secs: float) -> dict:
+    """MakeMKV couldn't list the disc's titles within the time limit: stop, say so, list the disc
+    as damaged and open the tray, so the drive is free for the next disc."""
+    device, label = drive["device"], drive["disc_label"]
+    msg = (f"Nothing was ripped: MakeMKV was still trying to read the disc after {secs / 60:.0f} min, "
+           f"so it was stopped. The disc is probably scratched or dirty: clean it (or try another drive), "
+           f"then put it back in.")
+    log(f"{device} [{label}] {msg}")
+    note_damaged(cfg, label, out_dir, 0, 0, [], problem="Couldn't read the disc's titles (timed out)")
+    append_history(cfg, {
+        "finished": dt.datetime.now().isoformat(timespec="seconds"), "drive": device, "disc_label": label,
+        "folder": str(out_dir), "titles_saved": 0, "titles_failed": 0,
+        "minutes": int((dt.datetime.now() - started).total_seconds() // 60), "status": "check",
+    })
+    STATUS.setdefault(device, {}).update(state="check", pct=0, message=msg, phase="", cancel=False)
+    try:
+        eject(device)
+    except Exception as exc:
+        log(f"{device} couldn't open the tray ({exc})")
+    return {}
+
+
 def safe_folder_name(label: str) -> str:
     label = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", label or "UNKNOWN_DISC").strip(" .")
     return label or "UNKNOWN_DISC"
@@ -922,8 +979,10 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
     def phase(name: str) -> None:
         st["phase"] = name
 
+    scan_limit = scan_timeout(cfg)
     scan_start = time.time()
-    rc, info = run_makemkv(cfg, [f"--minlength={min_len}", "info", src], device=device, on_phase=phase)
+    rc, info = run_makemkv(cfg, [f"--minlength={min_len}", "info", src], device=device, on_phase=phase,
+                           timeout=scan_limit)
     scan_secs = time.time() - scan_start
     (out_dir / "makemkv_info.txt").write_text(info, encoding="utf-8")
     if st.get("cancel"):
@@ -931,13 +990,26 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         log(f"{device} [{label}] cancelled while reading the disc")
         return {}
     disc = parse_disc_info(info)
+    if not disc["titles"] and scan_limit and scan_secs >= scan_limit - 5:
+        # MakeMKV sat on the disc for the whole limit: a badly scratched or unreadable disc. A
+        # Gilmore Girls DVD once held a drive for 19 hours like this. Give the drive back.
+        return scan_stuck(cfg, drive, out_dir, started, scan_secs)
     if not disc["titles"] and cfg.get("retry_failed_titles", True) and not st.get("cancel"):
         # couldn't read the disc at all (often a drive timeout on a dirty or slow disc): try once more
         log(f"{device} [{label}] couldn't read the disc's titles, trying again in 20 seconds")
         st["message"] = "Couldn't read the disc, trying again"
         time.sleep(20)
+        now = label_in_drive(device)
+        if now is not None and now != label:
+            # The disc was swapped while MakeMKV was stuck on it: the new one isn't this rip
+            # (Disc 5 once got ripped under Disc 4's name). Let the drive watcher start it afresh.
+            log(f"{device} [{label}] the disc was changed (now {now or 'empty'}): not retrying; "
+                f"the new disc is ripped on its own")
+            st.update(state="idle", pct=0, message="", phase="", cancel=False)
+            return {}
         scan_start = time.time()
-        rc, info = run_makemkv(cfg, [f"--minlength={min_len}", "info", src], device=device, on_phase=phase)
+        rc, info = run_makemkv(cfg, [f"--minlength={min_len}", "info", src], device=device, on_phase=phase,
+                               timeout=scan_limit)
         scan_secs = time.time() - scan_start
         (out_dir / "makemkv_info.txt").write_text(info, encoding="utf-8")
         disc = parse_disc_info(info)
@@ -951,7 +1023,7 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         append_history(cfg, {
             "finished": dt.datetime.now().isoformat(timespec="seconds"), "drive": device, "disc_label": label,
             "folder": str(out_dir), "titles_saved": 0, "titles_failed": 0,
-            "minutes": (dt.datetime.now() - started).seconds // 60, "status": "check",
+            "minutes": int((dt.datetime.now() - started).total_seconds() // 60), "status": "check",
         })
         st.update(state="check", pct=0, message=msg, phase="", cancel=False)
         return {}
@@ -1102,6 +1174,16 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
             f"taken out. Not retrying; put the disc back in and rip it again")
     if not cancelled and not lost and cfg.get("retry_failed_titles", True):
         bad = [t for t in wanted if not title_complete(cfg, out_dir / t["output_file"], t)]
+        if bad and read_errors(out_dir / "rip.log")["count"] == 0 and not makemkv_problem(rip_out):
+            # MakeMKV saved them without a single read error: a DVD often lists a last cell it then
+            # leaves out ("Cells 7-7 were removed from title end"), so the file is shorter than the
+            # disc said. Re-reading gives the same file and wasted 24 minutes on a clean disc.
+            clean = [t for t in bad if (out_dir / t["output_file"]).exists()
+                     and (out_dir / t["output_file"]).stat().st_size > 0]
+            if clean:
+                log(f"{device} [{label}] {len(clean)} title(s) came out a little shorter than the disc lists, "
+                    f"but MakeMKV reported no read errors: kept as they are, not re-read")
+                bad = [t for t in bad if t not in clean]
         if bad:
             log(f"{device} [{label}] {len(bad)} title(s) didn't rip cleanly, trying them once more")
             st["message"] = f"retrying {len(bad)} title(s) that had read errors"
@@ -1141,7 +1223,7 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
     if not cancelled:  # a cancelled rip gets no disc_info.json, so it isn't named or filed
         (out_dir / "disc_info.json").write_text(json.dumps(disc, indent=2), encoding="utf-8")
 
-    mins = (dt.datetime.now() - started).seconds // 60
+    mins = int((dt.datetime.now() - started).total_seconds() // 60)
     if status == "ok":
         log(f"{device} [{label}] DONE: {saved} titles in {mins} min")
     else:

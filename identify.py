@@ -121,7 +121,7 @@ NUMBER_WORDS = {w: i for i, w in enumerate(
 
 # --------------------------------------------------------------------------- utils
 
-PLANNER_VERSION = 13  # bump when naming improves, so untouched proposals get redone
+PLANNER_VERSION = 14  # bump when naming improves, so untouched proposals get redone
 
 
 # Settings you fill in yourself: added to config.json (empty) if they're missing, so you can see where they go
@@ -1651,6 +1651,9 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
         else:
             known = None
             prev = discdb.learned(label)
+            part_before = None
+            if not prev:
+                prev = part_before = discdb.learned_previous_part(label)
             if prev and prev.get("tmdb_id"):
                 label_info["force_id"] = str(prev["tmdb_id"])
                 override = {"kind": prev.get("kind") or "movie"}
@@ -1658,7 +1661,8 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
                     label_info["season"] = int(prev["season"])
                 if prev.get("last_episode"):
                     label_info["continue_from"] = int(prev["last_episode"])
-                known_source = (f"an earlier disc with the same label ({prev.get('title')}"
+                known_source = (f"{'the previous part of this set' if part_before else 'an earlier disc with the same label'}"
+                                f" ({prev.get('title')}"
                                 f"{' ' + str(prev['year']) if prev.get('year') else ''})")
                 if prev.get("kind") == "tv":
                     lib_show = None  # use the remembered show, not a fuzzy library match

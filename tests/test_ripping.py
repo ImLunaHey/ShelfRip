@@ -227,6 +227,88 @@ class DriveTrouble(unittest.TestCase):
         self.assertIn("Failed to open disc", st["message"])
         self.assertIn("GILMORE_GIRLS_S1_US_D1", (self.root / "rip_history.csv").read_text())
 
+    def test_stuck_scan_gives_the_drive_back(self):
+        # Gilmore Girls S1 D4 (2026-12-01): MakeMKV read the scratched disc for 19 hours
+        from unittest import mock
+        calls, ejected, now = [], [], [1000.0]
+
+        def fake(cfg, args, device=None, on_phase=None, timeout=0, **kw):
+            calls.append((args, timeout))
+            now[0] += timeout  # killed at the time limit
+            return 1, ""
+        drive = {"index": 1, "loaded": True, "drive_name": "", "disc_label": "GILMORE_GIRLS_S1_US_D4", "device": "G:"}
+        with mock.patch.object(rip_all, "run_makemkv", fake), \
+                mock.patch.object(rip_all.time, "time", lambda: now[0]), \
+                mock.patch.object(rip_all, "eject", ejected.append):
+            self.assertEqual(rip_all.rip_disc(self.cfg, drive), {})
+        self.assertEqual(len(calls), 1)  # not read a second time
+        self.assertEqual(calls[0][1], 30 * 60)
+        self.assertEqual(ejected, ["G:"])
+        st = rip_all.STATUS["G:"]
+        self.assertEqual(st["state"], "check")
+        self.assertIn("still trying to read the disc after 30 min", st["message"])
+        damaged = (self.root / rip_all.DAMAGED).read_text()
+        self.assertIn("GILMORE_GIRLS_S1_US_D4", damaged)
+
+    def test_swapped_disc_isnt_ripped_under_the_old_name(self):
+        # 2026-12-02: the retry after a failed read found Disc 5 in the drive and ripped it as Disc 4
+        from unittest import mock
+        calls = []
+
+        def fake(cfg, args, device=None, on_phase=None, **kw):
+            calls.append(args)
+            return 1, "TCOUNT:0"
+        drive = {"index": 1, "loaded": True, "drive_name": "", "disc_label": "GILMORE_GIRLS_S1_US_D4", "device": "G:"}
+        with mock.patch.object(rip_all, "run_makemkv", fake), mock.patch.object(rip_all.time, "sleep", lambda s: None), \
+                mock.patch.object(rip_all, "label_in_drive", lambda dev: "GILMORE_GIRLS_S1_US_D5"):
+            self.assertEqual(rip_all.rip_disc(self.cfg, drive), {})
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(rip_all.STATUS["G:"]["state"], "idle")
+        self.assertFalse((self.root / "rip_history.csv").exists())
+
+    def test_label_in_drive(self):
+        from unittest import mock
+        listed = [{"device": "G:", "loaded": True, "disc_label": "DISC_5"}, {"device": "F:", "loaded": False, "disc_label": ""}]
+        with mock.patch.object(rip_all.os, "name", "nt"), mock.patch.object(rip_all, "windows_drives", lambda: listed):
+            self.assertEqual(rip_all.label_in_drive("G:"), "DISC_5")
+            self.assertEqual(rip_all.label_in_drive("F:"), "")
+            self.assertIsNone(rip_all.label_in_drive("J:"))
+        with mock.patch.object(rip_all.os, "name", "nt"), mock.patch.object(rip_all, "windows_drives", lambda: None):
+            self.assertIsNone(rip_all.label_in_drive("G:"))
+
+    def test_clean_but_short_titles_arent_read_again(self):
+        # Gilmore Girls S1 D3 (2026-11-29): no read errors, MakeMKV left out each episode's last
+        # cell, the files came out shorter than the disc listed, and all four were re-read for nothing
+        from unittest import mock
+        info = "\n".join([
+            'TCOUNT:2',
+            'TINFO:0,9,0,"0:49:50"', 'TINFO:0,11,0,"1853505536"', 'TINFO:0,27,0,"ep_t00.mkv"', 'TINFO:0,8,0,"6"',
+            'TINFO:1,9,0,"0:48:16"', 'TINFO:1,11,0,"1784246272"', 'TINFO:1,27,0,"ep_t01.mkv"', 'TINFO:1,8,0,"6"',
+        ])
+        calls = []
+
+        def fake(cfg, args, device=None, on_phase=None, logfile=None, **kw):
+            calls.append(args)
+            if "mkv" in args:
+                out = Path(args[-1])
+                for n in ("ep_t00.mkv", "ep_t01.mkv"):
+                    (out / n).write_bytes(b"x" * 100)
+                if logfile:
+                    Path(logfile).write_text('MSG:3038,16777216,2,"Cells 7-7 were removed from title end"\n'
+                                             'MSG:5036,260,1,"Copy complete. 2 titles saved."\n')
+                return 0, 'MSG:5036,260,1,"Copy complete. 2 titles saved."'
+            return 0, info
+        drive = {"index": 1, "loaded": True, "drive_name": "", "disc_label": "GILMORE_GIRLS_S1_US_D3", "device": "G:"}
+        with mock.patch.object(rip_all, "run_makemkv", fake), \
+                mock.patch.object(rip_all, "title_complete", lambda cfg, path, t: False), \
+                mock.patch.object(rip_all, "check_before_rip", lambda *a, **k: None, create=True):
+            try:
+                rip_all.rip_disc(self.cfg, drive)
+            except Exception:
+                pass  # what happens after the rip (naming etc.) isn't what's tested here
+        mkv_runs = [a for a in calls if "mkv" in a]
+        self.assertEqual(len(mkv_runs), 1, calls)
+
 
 if __name__ == "__main__":
     unittest.main()
