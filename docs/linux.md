@@ -149,9 +149,14 @@ Preserve the original `Host` and `Origin` headers (Caddy's default for this HTTP
 upstream). Shelfrip allows the configured hostname and exact browser origin in
 addition to localhost. It does not trust `Forwarded` or `X-Forwarded-*` headers
 for these checks. Do not strip or rewrite Origin to bypass a rejection, or enable
-wildcard CORS. Host/Origin checks are not authentication: Shelfrip has no user
-login, and API clients may omit Origin. Anyone able to reach the proxy can use
-the application, so keep it behind the private network/access controls.
+wildcard CORS.
+
+**Warning:** Host/Origin checks are not authentication: Shelfrip has no user
+login, and API clients may omit Origin. Anyone who can reach the proxy can
+change settings, including tool paths, which means they can run programs on the
+server as the Shelfrip service user. Add authentication at the proxy (for example,
+Caddy's `basic_auth`) or keep access Tailscale-only, with its access policy
+restricted to trusted users.
 
 Folder paths, Browse, Play and Open folder actions refer to the server, not the
 browser's computer. Headless operation does not provide remote desktop playback
