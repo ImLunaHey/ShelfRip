@@ -250,6 +250,27 @@ class DriveTrouble(unittest.TestCase):
         damaged = (self.root / rip_all.DAMAGED).read_text()
         self.assertIn("GILMORE_GIRLS_S1_US_D4", damaged)
 
+    def test_stuck_retry_gives_the_drive_back_too(self):
+        # PR #52 review: the first read fails at once, the second one hangs until the time limit
+        from unittest import mock
+        calls, ejected, now = [], [], [1000.0]
+
+        def fake(cfg, args, device=None, on_phase=None, timeout=0, **kw):
+            calls.append(args)
+            if len(calls) == 2:
+                now[0] += timeout
+            return 1, "TCOUNT:0"
+        drive = {"index": 1, "loaded": True, "drive_name": "", "disc_label": "GILMORE_GIRLS_S1_US_D4", "device": "G:"}
+        with mock.patch.object(rip_all, "run_makemkv", fake), mock.patch.object(rip_all.time, "sleep", lambda s: None), \
+                mock.patch.object(rip_all.time, "time", lambda: now[0]), \
+                mock.patch.object(rip_all, "label_in_drive", lambda dev: "GILMORE_GIRLS_S1_US_D4"), \
+                mock.patch.object(rip_all, "eject", ejected.append):
+            self.assertEqual(rip_all.rip_disc(self.cfg, drive), {})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(ejected, ["G:"])
+        self.assertIn("still trying to read the disc", rip_all.STATUS["G:"]["message"])
+        self.assertIn("GILMORE_GIRLS_S1_US_D4", (self.root / rip_all.DAMAGED).read_text())
+
     def test_swapped_disc_isnt_ripped_under_the_old_name(self):
         # 2026-12-02: the retry after a failed read found Disc 5 in the drive and ripped it as Disc 4
         from unittest import mock

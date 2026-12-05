@@ -1013,6 +1013,8 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
         scan_secs = time.time() - scan_start
         (out_dir / "makemkv_info.txt").write_text(info, encoding="utf-8")
         disc = parse_disc_info(info)
+        if not disc["titles"] and scan_limit and scan_secs >= scan_limit - 5 and not st.get("cancel"):
+            return scan_stuck(cfg, drive, out_dir, started, scan_secs)  # the second read got stuck
     if not disc["titles"] and not st.get("cancel"):
         # nothing to rip: stop here rather than start MakeMKV on a disc it couldn't open
         problem = makemkv_problem(info)
