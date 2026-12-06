@@ -40,8 +40,21 @@ the provider-qualified ID, title, episode order and profile, but no season, epis
 file destinations or credentials. The same numeric ID in two providers remains a different match.
 
 This is an explicit preference for a disc-label family, not an inferred universal mapping between
-provider databases. Labels that normalize differently need their own preference; generic or
-missing labels cannot create a rule. Sets with colliding label families need individual review.
+provider databases. Generic or missing labels cannot create a rule. Sets with colliding label
+families need individual review.
+
+If another disc of the same show has a differently named label, choose **Use an existing saved
+choice** and then **Link this label to the selected choice**. The list includes the provider,
+ID, episode order, profile and existing label families so you can distinguish similar titles.
+Only link labels that you know belong to the same show or movie; titles and numeric IDs never
+cause an automatic link. Linking leaves the current disc's match and file assignments unchanged.
+Use **Load saved choice** to preview and review its mapping.
+
+Linked labels share one choice. **Update the saved choice for all linked labels** uses the
+match saved on the current disc to update the provider, ID, order and profile for every displayed
+label family. Each disc still needs its own season and episode assignments. If choices change
+in another tab, reopen the provider panel before trying again. Existing names, reviewed plans
+and filed media are not rewritten by linking or updating a preference.
 
 Future discs with that family show the saved choice. A different provisional match/order is held
 for review. **Load saved choice** opens the remembered entry and selects its advertised order
@@ -49,7 +62,9 @@ where available; you still choose the new disc's season and assign its files. An
 provider/order produces feedback instead of silently applying another identity or numbering scheme.
 Existing reviewed names and filed media are not renamed by a preference change.
 
-Saved choices can be inspected and forgotten in Review or **Settings → Names and lookups**.
-Forgetting a choice does not undo previous filing or automatically release a held disc. The local
+Saved choices and their linked labels can be inspected in Review or **Settings → Names and
+lookups**. **Forget** removes only that label's link; the choice remains for other linked labels.
+To give one label a different preference, forget its link before remembering or linking another
+choice. Forgetting does not undo previous filing or automatically release a held disc. The local
 `provider_preferences.json` file is included in the existing daily backups. If it cannot be read,
 ShelfRip holds affected plans and reports the problem rather than overwriting the saved choices.

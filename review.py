@@ -1653,12 +1653,19 @@ class Handler(BaseHTTPRequestHandler):
                 providers.forget(b["key"])
                 return self.send(200, {"ok": True})
             folder = folder_path(b["folder"])
-            if u.path == "/api/providers/remember":
+            if u.path in ("/api/providers/remember", "/api/providers/link"):
                 import providers
                 plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
                 if JOBS.get(folder.name, {}).get("state") == "running" or plan.get("filing") or plan.get("status") == "filed":
-                    raise ValueError("Remember the provider choice before filing.")
-                return self.send(200, {"preference": providers.remember(plan, b.get("profile", "tv"))})
+                    return self.send(400, {"error": "Change saved provider choices before filing."})
+                try:
+                    if u.path.endswith("/link"):
+                        preference = providers.link(plan, b.get("source_key"), b.get("revision"))
+                    else:
+                        preference = providers.remember(plan, b.get("profile", "tv"), b.get("revision"))
+                except ValueError as exc:
+                    return self.send(400, {"error": str(exc)})
+                return self.send(200, {"preference": preference})
             if u.path in ("/api/anidb/preview", "/api/anidb/apply", "/api/tvdb/preview", "/api/tvdb/apply"):
                 import anidb
                 if JOBS.get(folder.name, {}).get("state") == "running":

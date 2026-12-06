@@ -1,10 +1,12 @@
-"""Review lookup priorities and explicit preferences for a named set of discs."""
+"""Review lookup priorities and explicit shared choices for named disc sets."""
 import copy
+import hashlib
 import json
 import re
 import threading
 import time
 import unicodedata
+import uuid
 
 import paths
 
@@ -14,6 +16,7 @@ DEFAULTS = {'tv':'tmdb,tvdb,anidb','anime':'anidb,tvdb,tmdb','movie':'tmdb,anidb
 LABELS = {'tmdb':'TMDB','tvdb':'TheTVDB','anidb':'AniDB'}
 PREFERENCES = paths.DATA_DIR / 'provider_preferences.json'
 LOCK = threading.Lock()
+CHOICE_FIELDS = ('provider','id','title','kind','order','profile')
 
 
 def priority(cfg,profile):
@@ -91,7 +94,14 @@ def _read():
             if (not isinstance(row,dict) or row.get('key')!=key or row.get('provider') not in PROVIDERS
                     or row.get('profile') not in PROFILES or row.get('kind') not in ('tv','movie')
                     or any(not isinstance(row.get(field),str) for field in ('label','title','order'))
+                    or ('choice_group' in row and (not isinstance(row['choice_group'],str) or not row['choice_group']))
                     or not re.fullmatch(r'[1-9][0-9]{0,9}',str(row.get('id') or ''))): raise ValueError()
+        groups={}
+        for row in data['sets'].values():
+            values=tuple(row[field] for field in CHOICE_FIELDS)
+            group=_group(row)
+            if group in groups and groups[group]!=values: raise ValueError()
+            groups[group]=values
         return data['sets']
     except (OSError,ValueError):
         raise ValueError('Saved provider preferences could not be read. Restore the file before changing preferences.') from None
@@ -104,7 +114,20 @@ def _write(sets):
     tmp.replace(PREFERENCES)
 
 
-def remember(plan,profile):
+def _group(row):
+    return row.get('choice_group') or 'label:'+row['key']
+
+
+def _revision(sets):
+    return hashlib.sha256(json.dumps(sets,sort_keys=True,ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
+def _check_revision(sets,expected):
+    if expected!=_revision(sets):
+        raise ValueError('Saved choices changed. Reopen the provider panel and check the linked labels before trying again.')
+
+
+def remember(plan,profile,expected_revision=None):
     if profile not in PROFILES: raise ValueError('Choose TV, anime or movies.')
     group=family(plan)
     if not group['key']: raise ValueError('This disc has no usable label family. Choose a provider for this disc only.')
@@ -120,7 +143,33 @@ def remember(plan,profile):
     row={**group,'provider':name,'id':ident,'title':plan.get('title') or '', 'kind':plan['kind'],
          'order':(plan.get('episode_order') or 'default') if name!='tmdb' else 'default','profile':profile,'updated':time.time()}
     with LOCK:
-        sets=_read();sets[group['key']]=row;_write(sets)
+        sets=_read()
+        if expected_revision is not None: _check_revision(sets,expected_revision)
+        previous=sets.get(group['key'])
+        shared=_group(previous) if previous else uuid.uuid4().hex
+        linked=[other for other in sets.values() if _group(other)==shared]
+        if len(linked)>1: _check_revision(sets,expected_revision)
+        row['choice_group']=shared
+        for other in linked:
+            other.update({field:row[field] for field in CHOICE_FIELDS},updated=row['updated'],choice_group=shared)
+        sets[group['key']]=row;_write(sets)
+    return row
+
+
+def link(plan,source_key,expected_revision):
+    """Explicitly share a choice; never infer aliases from titles or numeric IDs."""
+    group=family(plan)
+    if plan.get('kind') not in ('tv','movie') or not group['key']:
+        raise ValueError('This disc has no usable TV/movie label family. Choose a provider for this disc only.')
+    with LOCK:
+        sets=_read();_check_revision(sets,expected_revision)
+        source=sets.get(str(source_key))
+        if source is None: raise ValueError('The selected saved choice no longer exists. Reopen the provider panel.')
+        previous=sets.get(group['key'])
+        if previous and _group(previous)!=_group(source):
+            raise ValueError('This label already has a saved choice. Forget its link before choosing another.')
+        row={**source,**group,'choice_group':_group(source),'updated':time.time()}
+        sets[group['key']]=row;_write(sets)
     return row
 
 
@@ -131,7 +180,13 @@ def forget(key):
 
 def view(plan=None):
     with LOCK: sets=_read()
-    result={'preferences':sorted(sets.values(),key=lambda row:row['label'].casefold())}
+    revision=_revision(sets)
+    rows=sorted(sets.values(),key=lambda row:row['label'].casefold())
+    choices={}
+    for row in rows:
+        row['aliases']=[{'key':other['key'],'label':other['label']} for other in rows if _group(other)==_group(row)]
+        choices.setdefault(_group(row),row)
+    result={'preferences':rows,'choices':list(choices.values()),'revision':revision}
     if plan is not None:
         group=family(plan)
         result.update(family=group,preference=sets.get(group['key']))
@@ -152,7 +207,8 @@ def annotate(plan,cfg):
         plan['provider_preference']=choice
         name=plan.get('metadata_provider') or 'tmdb'
         ident=str(plan.get('provider_id') if name!='tmdb' else plan.get('tmdb_id') or '')
-        if name!=choice['provider'] or ident!=choice['id'] or (plan.get('episode_order') or 'default')!=choice['order']:
+        if (plan['kind']!=choice['kind'] or name!=choice['provider'] or ident!=choice['id']
+                or (plan.get('episode_order') or 'default')!=choice['order']):
             plan['hold']=True
             plan['provider_notice']='A provider choice is saved for this disc set. Load it and check the new disc’s episode assignments before filing.'
     elif (not order or order[0]!='tmdb') and not plan.get('edited'):

@@ -885,14 +885,14 @@ async function loadProviderPreferences(el){
   const box=$('#provider-preferences',el);if(!box)return;
   try{
     const r=await api('/api/providers/preferences');
-    box.innerHTML=`<h3>Saved provider choices</h3>${r.preferences.length?r.preferences.map(p=>`<div style="padding:8px 0;overflow-wrap:anywhere"><b>${esc(p.label)}</b> → ${esc(p.provider)} ${esc(p.id)} · ${esc(p.title)} · ${esc(p.order)} <button type="button" data-forget="${esc(p.key)}">Forget</button></div>`).join(''):'<p>No saved choices. Remember a match from Review after applying it.</p>'}`;
+    box.innerHTML=`<h3>Saved provider choices</h3>${r.choices.length?r.choices.map(p=>`<div style="padding:8px 0;overflow-wrap:anywhere"><b>${esc(p.title)}</b> · ${esc(p.provider)} ${esc(p.id)} · ${esc(p.order)} · ${esc(p.profile)}<div>Linked label families: ${p.aliases.map(a=>`${esc(a.label)} <button type="button" data-forget="${esc(a.key)}">Forget ${esc(a.label)}</button>`).join(' · ')}</div></div>`).join(''):'<p>No saved choices. Remember a match from Review after applying it.</p>'}`;
     box.querySelectorAll('[data-forget]').forEach(b=>b.onclick=async()=>{try{await api('/api/providers/forget',{key:b.dataset.forget});await loadProviderPreferences(el);}catch(e){box.textContent=e.message;}});
   }catch(e){box.textContent=e.message;}
 }
 function wireProviders(el,p,apply){
   const panel=$('.provider-panel',el);if(!panel)return;
   const status=$('.provider-status',panel),results=$('.provider-results',panel),preview=$('.provider-preview',panel),choice=$('.provider-choice',panel);
-  let epoch=0;
+  let epoch=0,savedRevision=null;
   const invalidate=()=>{epoch++;preview.innerHTML='';};
   const openChoice=async(row)=>{
     invalidate();const turn=epoch;
@@ -925,11 +925,25 @@ function wireProviders(el,p,apply){
   };
   const refresh=async()=>{
     const r=await api('/api/providers/preferences?folder='+encodeURIComponent(p.folder));
+    savedRevision=r.revision;
     choice.innerHTML=`<p>Label family: <b>${esc(r.family.label || 'Unknown')}</b>. ${r.preference?`Saved: ${esc(r.preference.provider)} ${esc(r.preference.id)} · ${esc(r.preference.title)} · ${esc(r.preference.order)} <button type="button" class="provider-use">Load saved choice</button> <button type="button" class="provider-forget">Forget</button>`:'No saved choice.'}</p>`;
+    if(r.preference?.aliases?.length>1)choice.innerHTML+=`<p>Shared with: ${r.preference.aliases.map(a=>esc(a.label)).join(', ')}. Remembering a saved match updates the provider, order and profile for all these labels. Forget removes only this label's link.</p>`;
+    if(r.family.key && !r.preference && r.choices.length){
+      choice.innerHTML+=`<label style="display:block">Use an existing saved choice <select class="provider-link-source" style="max-width:100%"><option value="">Choose a show or movie…</option>${r.choices.map(row=>`<option value="${esc(row.key)}">${esc(row.title)} · ${esc(row.provider)} ${esc(row.id)} · ${esc(row.order)} · ${esc(row.profile)} (${row.aliases.map(a=>esc(a.label)).join(', ')})</option>`).join('')}</select></label> <button type="button" class="provider-link">Link this label to the selected choice</button><p class="help">Only link labels that you know belong to the same show or movie. Future changes to the saved choice apply to every linked label. Each disc still needs its own season and episode assignments.</p>`;
+      $('.provider-link',choice).onclick=async()=>{try{
+        const source=$('.provider-link-source',choice).value;
+        if(!source)throw new Error('Choose a saved show or movie first.');
+        invalidate();
+        const linked=await api('/api/providers/link',{folder:p.folder,source_key:source,revision:r.revision});
+        p.provider_preference=linked.preference;
+        await refresh();status.textContent='Label linked. Load the saved choice to review this disc; its current names and assignments are unchanged.';
+      }catch(e){status.textContent=e.message;}};
+    }
     $('.provider-remember',panel).disabled=!r.family.key;
+    $('.provider-remember',panel).textContent=r.preference?.aliases?.length>1?'Update the saved choice for all linked labels':'Remember the saved match for this disc set';
     if(r.preference){
       $('.provider-use',choice).onclick=async()=>{try{$('.provider-profile',panel).value=r.preference.profile;await openChoice(r.preference);}catch(e){status.textContent=e.message;}};
-      $('.provider-forget',choice).onclick=async()=>{try{await api('/api/providers/forget',{key:r.family.key});delete p.provider_preference;await refresh();}catch(e){status.textContent=e.message;}};
+      $('.provider-forget',choice).onclick=async()=>{try{invalidate();await api('/api/providers/forget',{key:r.family.key});delete p.provider_preference;await refresh();}catch(e){status.textContent=e.message;}};
     }
   };
   panel.ontoggle=async()=>{if(panel.open){try{await api('/api/hold',{folder:p.folder});p.hold=true;await refresh();}catch(e){status.textContent=e.message;}}};
@@ -945,8 +959,8 @@ function wireProviders(el,p,apply){
     }catch(e){if(turn===epoch)status.textContent=e.message;}
   };
   $('.provider-remember',panel).onclick=async()=>{try{
-    const r=await api('/api/providers/remember',{folder:p.folder,profile:$('.provider-profile',panel).value});p.provider_preference=r.preference;
-    await refresh();status.textContent='Choice saved for this disc set. Future discs still need their own episode assignments.';
+    const r=await api('/api/providers/remember',{folder:p.folder,profile:$('.provider-profile',panel).value,revision:savedRevision});p.provider_preference=r.preference;
+    await refresh();status.textContent='Choice saved for the linked labels. Future discs still need their own episode assignments.';
   }catch(e){status.textContent=e.message;}};
 }
 
