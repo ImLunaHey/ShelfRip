@@ -57,6 +57,38 @@ class ProviderPathTags(unittest.TestCase):
         (show / 'tvshow.nfo').write_text('<broken')
         self.assertEqual(identify.nfo_tmdb_id(show / 'tvshow.nfo'), '')
 
+    def test_movie_plan_omits_tags_but_keeps_confirmed_id(self):
+        class TMDB:
+            def movie(self, tid):
+                return {"id":tid,"title":"Some Film","release_date":"2001-01-01","runtime":100}
+        title = {"title_id":0,"output_file":"t00.mkv","duration_seconds":6000,"duration":"1:40:00"}
+        disc = {"disc_label":"SOME_FILM","titles":[title]}
+        cfg = dict(identify.DEFAULTS, plex_library_root=str(TMP / 'lib'),
+                   media_server='jellyfin', provider_ids_in_names=False, omdb_api_key='')
+        label = dict(identify.parse_label('SOME_FILM'), force_id='42')
+        plan = identify.plan_movie(TMP / 'rip', disc, [title], label, TMDB(), {'movies':[],'shows':[]}, cfg, [])
+        self.assertEqual(plan['tmdb_id'], '42')
+        self.assertEqual(plan['library_dir'], 'Movies\\Some Film (2001)')
+        self.assertEqual(plan['items'][0]['name'], 'Some Film (2001)')
+        self.assertEqual(plan['items'][0]['dest_dir'], plan['library_dir'])
+
+    def test_tv_plan_omits_tags_but_keeps_confirmed_id(self):
+        class TMDB:
+            def tv(self, tid):
+                return {"id":tid,"name":"Naruto","first_air_date":"2002-10-03","episode_run_time":[24]}
+            def season(self, tid, season):
+                return {"episodes":[{"episode_number":1,"name":"Enter Naruto","runtime":24}]}
+        title = {"title_id":0,"output_file":"t00.mkv","duration_seconds":1440,"duration":"0:24:00"}
+        disc = {"disc_label":"NARUTO_S1_D1","titles":[title]}
+        cfg = dict(identify.DEFAULTS, plex_library_root=str(TMP / 'lib'),
+                   media_server='jellyfin',provider_ids_in_names=False,use_tvmaze=False)
+        label = dict(identify.parse_label(disc['disc_label']), force_id='46260')
+        plan = identify.plan_tv(TMP / 'rip' / 'DISC', TMP / 'rip', disc, [title], label, TMDB(),
+                                {'movies':[],'shows':[]}, None, cfg, [])
+        self.assertEqual(plan['tmdb_id'], '46260')
+        self.assertEqual(plan['library_dir'], 'TV Shows\\Naruto (2002)')
+        self.assertEqual(plan['items'][0]['dest_dir'], plan['library_dir'] + '\\Season 1')
+
 
 if __name__ == '__main__':
     unittest.main()

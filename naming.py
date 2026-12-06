@@ -40,7 +40,7 @@ def server_name(cfg: dict) -> str:
 
 
 def id_tag(cfg: dict, tid: str, src: str = "tmdb") -> str:
-    """The id tag for a library folder or file name, or '' (no id, or Kodi)."""
+    """The ID tag for generated names, or empty when disabled, unknown, or using Kodi."""
     if not tid or not cfg.get("provider_ids_in_names", True):
         return ""
     s = server(cfg)
