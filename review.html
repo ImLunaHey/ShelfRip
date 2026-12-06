@@ -646,6 +646,17 @@ function subLine(p){
   const fits = (sc.titles || []).filter(r => /^fits/.test(r.verdict || "")).length;
   return fits ? muted(`✓ Subtitle check: the dialogue fits the episode numbers${esc(how)}.`) : "";
 }
+// Filing while the subtitle check still says other episode numbers: ask first. A disc once went
+// in as e13-e16 although its dialogue matched e09-e12 line for line.
+function confirmDialogue(p){
+  const moves = dialogueMoves(p);
+  if (!moves.length) return true;
+  const list = moves.slice(0, 6).map(m => {
+    const it = p.items[m.j], cur = m.k === null ? it.episode : (it.episodes || [])[m.k];
+    return `  e${pad(cur)} → dialogue says e${pad(m.ep)}`;
+  }).join("\n") + (moves.length > 6 ? `\n  …and ${moves.length - 6} more` : "");
+  return confirm(`The subtitle check says ${moves.length === 1 ? "one episode has" : moves.length + " episodes have"} another number:\n${list}\n\nFile with the numbers as they are now? (Cancel, then use "Use e…" to take the subtitle check's numbers.)`);
+}
 // every video (or part) whose dialogue says another episode than it has now
 function dialogueMoves(p){
   const sc = p.subcheck, out = [];
@@ -1184,6 +1195,7 @@ function wire(p, i){
   $(".file", el).onclick = async () => {
     const keep = p.items.reduce((s, it) => s + filesOf(it), 0);
     const enc = p.items.filter(it => it.action === "move" && hbOn(it)).length;
+    if (!confirmDialogue(p)) return;
     if (!confirm(`Move ${keep} file(s) into ${LIBS.length > 1 ? libName(p) + " (" + libRoot(p) + ")" : LIB}?` + (enc ? `\n\nHandBrake re-encodes ${enc} of them first with your "${HB.preset}" preset, which can take a while.` : ""))) return;
     const j = await api("/api/file", {folder:p.folder, plan:p});
     if (j.problems){ if (j.plan){ discs[i] = Object.assign(j.plan, {job: p.job}); p = discs[i]; rerender(); }
