@@ -1,6 +1,5 @@
 """Optional AniDB HTTP metadata and explicit, reviewed episode assignments."""
 from __future__ import annotations
-import copy
 import gzip
 import io
 import json
@@ -22,8 +21,7 @@ DAY = 86400
 LANG = '{http://www.w3.org/XML/1998/namespace}lang'
 
 
-class Error(ValueError):
-    pass
+from metadata_plan import Error, episode_position, episode_names, preview, validate_plan
 
 
 def validate_settings(cfg):
@@ -165,146 +163,3 @@ class Client:
         found = [e for e in entries if any(query in a.casefold() for a in e['aliases'])]
         found.sort(key=lambda e:(not any(query==a.casefold() for a in e['aliases']),e['title'].casefold(),e['id']))
         return found[:20]
-
-
-def episode_position(ep):
-    code = ep['code']
-    if ep['type']=='1' and re.fullmatch(r'[1-9][0-9]*',code):
-        return 1,int(code)
-    if ep['type']=='2' and re.fullmatch(r'S[1-9][0-9]*',code):
-        return 0,int(code[1:])
-    return None  # Credits, trailers, parodies and other records remain extras.
-
-
-def episode_names(plan, season, numbers):
-    import identify
-    prefix = identify.fs_safe(plan['title'] + (f" ({plan['year']})" if plan.get('year') else ''))
-    entries = {episode_position(ep):ep for ep in plan.get('anidb',{}).get('episodes',[]) if episode_position(ep) is not None}
-    result = []
-    for number in numbers:
-        ep = entries.get((season,number))
-        if not ep:
-            raise Error(f'AniDB has no assigned season {season}, episode {number}. Regular episodes use Season 1 and S-prefixed specials use Season 0.')
-        result.append(f'{prefix} - s{season:02d}e{number:02d}' + (f" - {identify.fs_safe(ep['title'])}" if ep['title'] else ''))
-    return result
-
-
-def preview(old, anime, assignments, cfg, kind='tv'):
-    """No files are read, moved or saved. Every source receives an explicit mapping."""
-    import identify
-    if old.get('status')=='filed' or old.get('filing') or any(i.get('filed_to') for i in old.get('items',[])):
-        raise Error('AniDB selection is available before filing; existing filed media is left unchanged.')
-    if kind not in ('tv','movie'):
-        raise Error('Choose TV/anime or movie filing.')
-    plan = copy.deepcopy(old)
-    # Discard only derived provider metadata; preserve per-file audio edits and split boundaries.
-    for key in ('tmdb_candidates','community_answer','proposed','subcheck','discdb_matched','dvdcompare_url','editions','edition','imdb_id','bonus_disc'):
-        plan.pop(key,None)
-    plan.update(metadata_provider='anidb',provider_id=anime['id'],tmdb_id='',show_key='anidb:'+anime['id'],
-        episode_order='anidb',anidb=copy.deepcopy(anime),kind=kind,title=anime['title'],year=anime['year'],
-        season=1,edited=True,hold=True,status='proposed',match_source='AniDB (explicitly selected in Review)')
-    # Keep read/quality warnings when replacing the previous provider's guesses.
-    obsolete = ('tmdb', 'tvmaze', 'omdb', 'season number not in the disc label',
-                'no earlier disc of this season', 'already in library:',
-                "extras will go into the movie's existing folder", 'this looks like a bonus disc')
-    warning = 'AniDB uses its own entry and episode order. Check every mapping before filing.'
-    plan['warnings'] = list(dict.fromkeys([w for w in old.get('warnings', [])
-        if not any(term in w.lower() for term in obsolete)] + [warning]))
-    root = identify.library_dirs(cfg)['tv' if kind=='tv' else 'movies']
-    fmt = plan.get('format') or cfg['tv_format_folders' if kind=='tv' else 'movie_format_folders']['dvd']
-    prefix = identify.fs_safe(anime['title'] + (f" ({anime['year']})" if anime['year'] else ''))
-    folder = prefix + f" [anidbid-{anime['id']}]"
-    plan['library_dir'] = '\\'.join(p for p in (root,fmt if cfg.get('format_folders') else '',folder) if p)
-    by_code = {e['code']:e for e in anime['episodes']}
-    seen, main = set(),0
-    if not isinstance(assignments,dict):
-        raise Error('Assign the ripped files to AniDB episodes first.')
-    for item in plan.get('items',[]):
-        source = item['source']
-        choice = str(assignments.get(source,'')).strip().upper()
-        if not choice:
-            raise Error(f'Choose AniDB episode numbers, extra or skip for {source}.')
-        for key in ('library_copy','shared_confidence','attach','attach_to'):
-            item.pop(key,None)
-        if choice=='SKIP':
-            item['action']='skip'
-            item['anidb_unassigned']=True
-            continue
-        item.pop('anidb_unassigned',None)
-        if choice=='EXTRA':
-            if item.get('needs_split'):
-                raise Error(f'{source}: resolve the split before keeping it as an extra.')
-            item.update(role='extra',action='move',category=item.get('category') or 'Other')
-            item['dest_dir']=plan['library_dir'] + ('\\Season 1' if kind=='tv' else '')
-            for key in ('episode','episodes','season','attach','attach_to','library_copy','anidb_codes'):
-                item.pop(key,None)
-            continue
-        codes = [v.strip() for v in choice.split(',')]
-        if len(set(codes)) != len(codes) or any(code in seen for code in codes):
-            raise Error('An AniDB episode was assigned more than once. Skip duplicate rips explicitly.')
-        if any(code not in by_code for code in codes):
-            raise Error(f'{source}: choose episode codes listed by this AniDB entry.')
-        seen.update(codes)
-        eps = [by_code[code] for code in codes]
-        positions = [episode_position(ep) for ep in eps]
-        item.update(action='move',anidb_codes=codes,note='AniDB '+', '.join(codes))
-        if any(p is None for p in positions):
-            if len(eps)!=1 or item.get('needs_split'):
-                raise Error('Credits/trailers/other AniDB records must be mapped individually as extras.')
-            item.update(role='extra',category='Other',name=identify.fs_safe(codes[0]+' - '+eps[0]['title']),
-                        dest_dir=plan['library_dir'] + ('\\Season 1' if kind=='tv' else ''))
-            for key in ('episode','episodes','season'):
-                item.pop(key,None)
-        elif kind=='movie':
-            if len(eps)!=1 or item.get('needs_split') or positions[0][0]!=1:
-                raise Error('Movie filing needs one regular AniDB episode for the feature; assign other files as extras or skip.')
-            main+=1
-            item.update(role='main',name=prefix,dest_dir=plan['library_dir'])
-            for key in ('episode','episodes','season'):
-                item.pop(key,None)
-        else:
-            seasons={p[0] for p in positions}
-            nums=[p[1] for p in positions]
-            if len(seasons)!=1:
-                raise Error('Regular episodes and specials cannot share one output file.')
-            season=positions[0][0]
-            names=episode_names(plan,season,nums)
-            if item.get('needs_split'):
-                if len(item.get('split',{}).get('starts',[]))!=len(nums):
-                    raise Error(f'{source}: provide one AniDB episode per existing split part.')
-                item['split']['names']=names
-            elif len(nums)>1 and nums!=list(range(nums[0],nums[-1]+1)):
-                raise Error('Combined episode files need consecutive episode numbers in order.')
-            item.update(role='episode',season=season,episode=nums[0],episodes=nums,name=names[0],
-                        dest_dir=plan['library_dir']+('\\Specials' if season==0 else '\\Season 1'))
-            if len(nums)>1 and not item.get('needs_split'):
-                item['name']=f'{prefix} - s{season:02d}e{nums[0]:02d}-e{nums[-1]:02d}'
-    if kind=='movie' and main!=1:
-        raise Error('Choose exactly one movie feature; use TV/anime layout for multiple episodes.')
-    validate_plan(plan)
-    return plan
-
-
-def validate_plan(plan):
-    if plan.get('metadata_provider')!='anidb':
-        return
-    if plan.get('tmdb_id') or str(plan.get('provider_id'))!=str(plan.get('anidb',{}).get('id')):
-        raise Error('AniDB identity is inconsistent. Select the entry again.')
-    if plan.get('kind')=='tv' and plan.get('season') != 1:
-        raise Error('An AniDB entry uses Season 1 for regular episodes and Season 0 for specials, without a TMDB season mapping.')
-    seen=set()
-    for item in plan.get('items',[]):
-        if item.get('action')=='move' and item.get('anidb_unassigned'):
-            raise Error('Map the skipped file to an AniDB episode or extra before keeping it.')
-        if item.get('action')!='move' or item.get('role')!='episode':
-            continue
-        season=item.get('season')
-        numbers=item.get('episodes') or [item.get('episode')]
-        episode_names(plan,season,numbers)
-        for number in numbers:
-            if (season,number) in seen:
-                raise Error('An AniDB episode is assigned more than once.')
-            seen.add((season,number))
-        if item.get('episode') != numbers[0]:
-            raise Error('AniDB episode fields disagree. Select the episode again.')
-        item['anidb_codes']=[('S' if season==0 else '')+str(number) for number in numbers]
