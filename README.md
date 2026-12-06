@@ -76,6 +76,9 @@ server expects it.
 - **Optional TheTVDB episode orders.** Select a TV series and its aired, DVD, absolute or available
   alternate order in Review, then preview explicit file assignments before filing. Requires your
   own API access; see [TheTVDB setup and ordering](docs/tvdb.md).
+- **Provider search priorities and saved choices.** Set different lookup orders for TV, anime and
+  movies, preview a changed match, and remember the provider/order for subsequent discs in a set.
+  See [provider priorities and remembered choices](docs/providers.md).
 - **Makes it a bit of a game.** Every disc you file earns XP towards your next rank, with daily goals,
   streaks and badges, and your collection fills a shelf.
 

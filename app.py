@@ -78,6 +78,10 @@ SETTINGS = [  # (key, label, kind)
     ("tvdb_enabled", "Enable TheTVDB identification in Review", "bool"),
     ("tvdb_api_key", "TheTVDB API key", "secret"),
     ("tvdb_pin_secret", "TheTVDB subscriber PIN (when required)", "secret"),
+    ("tmdb_enabled", "Enable TMDB lookups", "bool"),
+    ("provider_priority_tv", "TV provider priority", "text"),
+    ("provider_priority_anime", "Anime provider priority", "text"),
+    ("provider_priority_movie", "Movie provider priority", "text"),
     ("share_discs", "Share what I file with the Shelfrip disc database (anonymous: disc fingerprint, title lengths and names only)", "bool"),
     ("makemkvcon_path", "MakeMKV command-line program", "text"),
     ("mkvtoolnix_dir", "MKVToolNix folder", "text"),
@@ -1404,6 +1408,8 @@ def _save_settings(values: dict) -> None:
     anidb.validate_settings(raw)
     import tvdb
     tvdb.validate_settings(raw)
+    import providers
+    providers.validate_settings(raw)
     if password_changed and raw.get("opensubtitles_password"):
         import refsubs
         raw["opensubtitles_password"] = refsubs.protect(raw["opensubtitles_password"])

@@ -871,6 +871,85 @@ function wireTvdb(el,p,apply){
   };
 }
 
+function providerPanel(p){
+  const profile=p.metadata_profile || p.provider_preference?.profile || (p.kind==='movie'?'movie':'tv');
+  return `${p.provider_notice?`<div class="warn">${esc(p.provider_notice)}</div>`:''}<details class="provider-panel" style="margin:12px 0"><summary>Provider priority and saved choices</summary>
+    <p class="help">Search in your configured priority order. Results from different providers are separate matches; switching does not imply equivalent episode numbering.</p>
+    <div class="row" style="flex-wrap:wrap;gap:8px"><label>Profile <select class="provider-profile">${[['tv','TV'],['anime','Anime'],['movie','Movies']].map(([v,n])=>`<option value="${v}" ${v===profile?'selected':''}>${n}</option>`).join('')}</select></label>
+    <label>Search <input class="provider-query" value="${esc(p.search_query || p.title)}"></label><label>Provider <select class="provider-select"><option value="auto">Use priority</option><option value="tmdb">TMDB</option><option value="tvdb">TheTVDB</option><option value="anidb">AniDB</option></select></label><button type="button" class="provider-search">Search providers</button></div>
+    <div class="provider-status" role="status"></div><div class="provider-results"></div><div class="provider-preview"></div>
+    <div class="provider-choice"></div><button type="button" class="provider-remember">Remember the saved match for this disc set</button>
+    <p class="help">Remembering uses the match saved on this disc. Save or apply your selection first. The displayed label family identifies future discs; no season or episode assignments are copied.</p></details>`;
+}
+async function loadProviderPreferences(el){
+  const box=$('#provider-preferences',el);if(!box)return;
+  try{
+    const r=await api('/api/providers/preferences');
+    box.innerHTML=`<h3>Saved provider choices</h3>${r.preferences.length?r.preferences.map(p=>`<div style="padding:8px 0;overflow-wrap:anywhere"><b>${esc(p.label)}</b> → ${esc(p.provider)} ${esc(p.id)} · ${esc(p.title)} · ${esc(p.order)} <button type="button" data-forget="${esc(p.key)}">Forget</button></div>`).join(''):'<p>No saved choices. Remember a match from Review after applying it.</p>'}`;
+    box.querySelectorAll('[data-forget]').forEach(b=>b.onclick=async()=>{try{await api('/api/providers/forget',{key:b.dataset.forget});await loadProviderPreferences(el);}catch(e){box.textContent=e.message;}});
+  }catch(e){box.textContent=e.message;}
+}
+function wireProviders(el,p,apply){
+  const panel=$('.provider-panel',el);if(!panel)return;
+  const status=$('.provider-status',panel),results=$('.provider-results',panel),preview=$('.provider-preview',panel),choice=$('.provider-choice',panel);
+  let epoch=0;
+  const invalidate=()=>{epoch++;preview.innerHTML='';};
+  const openChoice=async(row)=>{
+    invalidate();const turn=epoch;
+    p.metadata_profile=$('.provider-profile',panel).value;
+    if(row.provider==='tmdb'){
+      el.dispatchEvent(new Event('change'));const base=JSON.stringify(p);
+      const r=await api('/api/rematch',{folder:p.folder,kind:$('.provider-profile',panel).value==='movie'?'movie':'tv',tmdb_id:row.id,season:p.season || 1,preview:true,plan:JSON.parse(base)});
+      if(turn!==epoch)return;
+      preview.innerHTML=`<h3>Proposed TMDB match: ${esc(r.plan.title)}</h3><p>Episode names and assignments are rebuilt. Check any changed types or splits. Audio edits, extra names and compatible split boundaries are retained.</p>${r.plan.items.map(it=>`<div style="padding:8px 0;overflow-wrap:anywhere">${esc(it.source)} → ${it.action==='skip'?'Skip':esc(destOf(r.plan,it))}${it.split?.names?`<div>${it.split.names.map(esc).join('<br>')}</div>`:''}</div>`).join('')}<button type="button" class="provider-apply">Apply TMDB match</button>`;
+      $('.provider-apply',preview).onclick=async()=>{try{
+        if(turn!==epoch || JSON.stringify(p)!==base)throw new Error('The review changed. Preview the match again.');
+        await api('/api/save',{folder:p.folder,plan:r.plan});apply(r.plan);
+      }catch(e){status.textContent=e.message;}};
+      return;
+    }
+    const target=$('.'+row.provider+'-panel',el);
+    target.open=true;
+    $('.'+row.provider+'-query',target).value=row.id;
+    await $('.'+row.provider+'-search',target).onclick();
+    if(turn!==epoch)return;
+    const selected=target.querySelector(row.provider==='tvdb'?`[data-tvdb="${row.id}"]`:`[data-aid="${row.id}"]`);
+    if(!selected){status.textContent='The selected entry could not be loaded. Check the provider panel for details.';return;}
+    await selected.onclick();
+    if(row.provider==='tvdb' && row.order && row.order!=='default'){
+      const order=$('.tvdb-order',target);
+      if(order && Array.from(order.options).some(o=>o.value===row.order))order.value=row.order;
+      else status.textContent='The saved episode order is unavailable. Choose an order explicitly in the provider panel.';
+    }
+    target.scrollIntoView({behavior:'smooth',block:'nearest'});
+  };
+  const refresh=async()=>{
+    const r=await api('/api/providers/preferences?folder='+encodeURIComponent(p.folder));
+    choice.innerHTML=`<p>Label family: <b>${esc(r.family.label || 'Unknown')}</b>. ${r.preference?`Saved: ${esc(r.preference.provider)} ${esc(r.preference.id)} · ${esc(r.preference.title)} · ${esc(r.preference.order)} <button type="button" class="provider-use">Load saved choice</button> <button type="button" class="provider-forget">Forget</button>`:'No saved choice.'}</p>`;
+    $('.provider-remember',panel).disabled=!r.family.key;
+    if(r.preference){
+      $('.provider-use',choice).onclick=async()=>{try{$('.provider-profile',panel).value=r.preference.profile;await openChoice(r.preference);}catch(e){status.textContent=e.message;}};
+      $('.provider-forget',choice).onclick=async()=>{try{await api('/api/providers/forget',{key:r.family.key});delete p.provider_preference;await refresh();}catch(e){status.textContent=e.message;}};
+    }
+  };
+  panel.ontoggle=async()=>{if(panel.open){try{await api('/api/hold',{folder:p.folder});p.hold=true;await refresh();}catch(e){status.textContent=e.message;}}};
+  for(const selector of ['.provider-profile','.provider-query','.provider-select'])$(selector,panel).oninput=invalidate;
+  $('.provider-search',panel).onclick=async()=>{
+    invalidate();const turn=epoch;results.innerHTML='';status.textContent='Searching providers…';
+    try{
+      const r=await api('/api/providers/search?'+new URLSearchParams({q:$('.provider-query',panel).value,profile:$('.provider-profile',panel).value,provider:$('.provider-select',panel).value}));
+      if(turn!==epoch)return;
+      status.textContent=r.attempts.map(a=>`${a.provider}: ${a.message}`).join(' ');
+      results.innerHTML=r.results.map((row,i)=>`<div class="result"><button type="button" data-provider-result="${i}">Review match</button> ${esc(row.title)} (${esc(row.year)}) · ${esc(row.provider)} ${esc(row.id)}</div>`).join('');
+      results.querySelectorAll('[data-provider-result]').forEach(b=>b.onclick=async()=>{try{await openChoice(r.results[+b.dataset.providerResult]);}catch(e){status.textContent=e.message;}});
+    }catch(e){if(turn===epoch)status.textContent=e.message;}
+  };
+  $('.provider-remember',panel).onclick=async()=>{try{
+    const r=await api('/api/providers/remember',{folder:p.folder,profile:$('.provider-profile',panel).value});p.provider_preference=r.preference;
+    await refresh();status.textContent='Choice saved for this disc set. Future discs still need their own episode assignments.';
+  }catch(e){status.textContent=e.message;}};
+}
+
 function card(p, i){
   const job = p.job;
   if (job && job.state === "done" && job.current !== "Discarded") return `<section class="celebrate" id="c${i}">
@@ -919,6 +998,7 @@ function card(p, i){
           <div class="row"><span>Does the cover match the disc in your hand?</span><button class="chg">No, pick the right one</button></div>
         </div>
       </div>
+      ${providerPanel(p)}
       ${anidbPanel(p)}
       ${tvdbPanel(p)}
       <div class="search">
@@ -1295,6 +1375,7 @@ function wire(p, i){
   };
   wireAnidb(el,p,plan=>{discs[i]=plan;p=plan;rerender();});
   wireTvdb(el,p,plan=>{discs[i]=plan;p=plan;rerender();});
+  wireProviders(el,p,plan=>{discs[i]=plan;p=plan;rerender();});
   $(".chg", el).onclick = () => $(".search", el).classList.toggle("open");
   $(".sgo", el).onclick = async () => {
     const res = $(".sres", el); res.textContent = "Searching…";
@@ -2212,6 +2293,10 @@ const SET_GROUPS = [
     ["forced_subtitles", "Show forced subtitles automatically", "The lines shown when characters speak another language."],
   ]},
   {id:"names", name:"Names and lookups", icon:"M4 6h16M4 12h10M4 18h7", intro:"Where movie, episode and extras names come from.", items:[
+    ["tmdb_enabled", "Enable TMDB lookups", "Turn off TMDB identification and lookups, including metadata used by TMDB-dependent features."],
+    ["provider_priority_tv", "TV search priority", "Comma-separated provider names, first choice first: tmdb, tvdb, anidb. Disabled providers are skipped; fallback attempts appear in Review."],
+    ["provider_priority_anime", "Anime search priority", "Choose the Anime profile in Review. A remembered disc-set choice also remembers this profile for future discs."],
+    ["provider_priority_movie", "Movie search priority", "Use tmdb and/or anidb. TheTVDB movie matching is not supported. An empty list disables automatic provider search for this profile."],
     ["tvdb_enabled", "Use TheTVDB in Review", "Choose a TV series, its available episode order and season, then explicitly map your files before filing."],
     ["tvdb_api_key", "TheTVDB API key", "Use your own authorised key. Licensing and subscription requirements depend on your key type.", {link:"https://thetvdb.com/api-information",linkText:"TheTVDB API setup"}],
     ["tvdb_pin_secret", "TheTVDB subscriber PIN", "Required only for user-supported keys. Leave empty when your key does not need a PIN."],
@@ -2378,6 +2463,7 @@ function renderSettings(){
       <section class="setbody">
         <h2>${esc(g.name)}</h2>${g.intro ? `<p class="intro">${esc(g.intro)}</p>` : ""}
         <div class="sgroup">${basic.map(m => setField(rows[m[0]], m)).join("")}</div>
+        ${g.id === 'names' ? '<div id="provider-preferences"></div>' : ''}
         ${g.id === "app" && (SETS.platform || "").startsWith("linux") ? `<div class="srow"><div class="lbl"><label for="login-start">Start Shelfrip when I sign in</label><div class="help">Runs in the background at graphical login. ${SETS.desktop?.installed ? "" : "Install the Linux package to enable this."}</div></div><div class="ctl"><input type="checkbox" id="login-start" ${SETS.desktop?.start_at_login ? "checked" : ""} ${SETS.desktop?.installed ? "" : "disabled"}></div></div>` : ""}
         ${adv.length ? `<button class="advtoggle" id="advt" aria-expanded="${SHOWADV}">${SHOWADV ? "Hide" : "Show"} more options (${adv.length})</button>
           <div class="sgroup ${SHOWADV ? "" : "hide"}">${adv.map(m => setField(rows[m[0]], m)).join("")}</div>` : ""}
@@ -2389,6 +2475,7 @@ function renderSettings(){
       </section>
     </div>`;
   el.querySelectorAll("[data-g]").forEach(b => b.onclick = () => { SETGROUP = b.dataset.g; renderSettings(); });
+  if(g.id==='names')loadProviderPreferences(el);
   if ($("#advt", el)) $("#advt", el).onclick = () => { SHOWADV = !SHOWADV; renderSettings(); };
   el.querySelectorAll("[data-change]").forEach(b => b.onclick = () => { const i = $("#s_" + b.dataset.change, el); i.classList.remove("hide"); i.focus(); b.remove(); });
   el.querySelectorAll("[data-k]").forEach(i => i.onchange = () => saveOne(i));

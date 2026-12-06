@@ -214,6 +214,9 @@ def plan_disc(folder: Path, override: dict | None = None, root: str | None = Non
                                 identify.library_cfg(CFG, root), override=override)
     if plan and root:
         plan["library_root"] = root
+    if plan:
+        import providers
+        providers.annotate(plan, CFG)
     return plan
 
 
@@ -472,6 +475,8 @@ def list_plans() -> list[dict]:
         if plan.get("status") == "filed":
             continue
         plan["folder"] = p.parent.name
+        import providers
+        providers.annotate(plan, CFG)
         job = JOBS.get(p.parent.name)
         if job:
             plan["job"] = job_view(job)
@@ -1574,6 +1579,15 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
         try:
+            if u.path == "/api/providers/search":
+                import providers
+                return self.send(200, providers.search(CFG, TMDB, q.get("q", ""), q.get("profile", "tv"), q.get("provider", "auto")))
+            if u.path == "/api/providers/preferences":
+                import providers
+                plan = None
+                if q.get("folder"):
+                    plan = json.loads((folder_path(q["folder"]) / "plan.json").read_text(encoding="utf-8"))
+                return self.send(200, providers.view(plan))
             if u.path in ("/api/tvdb/search", "/api/tvdb/orders", "/api/tvdb/series"):
                 import tvdb
                 client = tvdb.Client(CFG)
@@ -1634,7 +1648,17 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, refile_tv(str(b.get("folder") or ""), str(b.get("tmdb_id") or ""),
                                                     b.get("season"), b.get("shift") or 0))
                 return self.send(200, refile_movie(str(b.get("folder") or ""), str(b.get("tmdb_id") or "")))
+            if u.path == "/api/providers/forget":
+                import providers
+                providers.forget(b["key"])
+                return self.send(200, {"ok": True})
             folder = folder_path(b["folder"])
+            if u.path == "/api/providers/remember":
+                import providers
+                plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
+                if JOBS.get(folder.name, {}).get("state") == "running" or plan.get("filing") or plan.get("status") == "filed":
+                    raise ValueError("Remember the provider choice before filing.")
+                return self.send(200, {"preference": providers.remember(plan, b.get("profile", "tv"))})
             if u.path in ("/api/anidb/preview", "/api/anidb/apply", "/api/tvdb/preview", "/api/tvdb/apply"):
                 import anidb
                 if JOBS.get(folder.name, {}).get("state") == "running":
@@ -1697,6 +1721,8 @@ class Handler(BaseHTTPRequestHandler):
                                      "note": "Rip deleted" + (f"; disc {note[8:]} ejected" if note else "")}
                 return self.send(200, {"ok": True})
             if u.path == "/api/rematch":
+                if b.get("preview") and not TMDB:
+                    return self.send(400, {"error": "Enable and configure TMDB in Settings before previewing this match."})
                 try:  # keep what the shared database said, so filing can report it was wrong
                     old = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
                 except (OSError, ValueError):
@@ -1709,6 +1735,27 @@ class Handler(BaseHTTPRequestHandler):
                     plan["community_answer"] = was
                 if proposed:  # Shelfrip's first suggestion, so filing can say you picked another
                     plan["proposed"] = proposed
+                if b.get("preview"):
+                    import copy
+                    previous = b.get("plan") or old or {}
+                    if previous.get("metadata_profile") in ("tv", "anime", "movie"):
+                        plan["metadata_profile"] = previous["metadata_profile"]
+                    originals = {it["source"]: it for it in previous.get("items", [])}
+                    if set(originals) != {it["source"] for it in plan["items"]}:
+                        raise ValueError("The ripped files changed. Reload Review before changing providers.")
+                    for item in plan["items"]:
+                        prior = originals[item["source"]]
+                        if "audio" in prior:
+                            item["audio"] = copy.deepcopy(prior["audio"])
+                        if item.get("role") == prior.get("role") == "extra":
+                            item["name"] = prior.get("name") or item["name"]
+                            item["category"] = prior.get("category") or item.get("category")
+                        if item.get("needs_split") and prior.get("needs_split"):
+                            names = (item.get("split") or {}).get("names", [])
+                            if names and len(names) == len((prior.get("split") or {}).get("starts", [])):
+                                item["split"] = {**copy.deepcopy(prior["split"]), "names": names}
+                    plan.update(hold=True, edited=True, folder=folder.name)
+                    return self.send(200, {"plan": plan})
                 save_plan(folder, plan)
                 plan["folder"] = folder.name
                 return self.send(200, {"plan": plan})
