@@ -22,7 +22,7 @@ class TrayFallback(unittest.TestCase):
     def test_loopback_server_binds_without_dns(self):
         import app
         with patch.object(socket, "getfqdn", side_effect=AssertionError("DNS lookup during startup")):
-            with app.Server(("127.0.0.1", 0), app.Handler) as server:
+            with app.web.Server(("127.0.0.1", 0), app.Handler, app.RUNTIME) as server:
                 self.assertEqual(server.server_name, "127.0.0.1")
                 self.assertEqual(server.server_port, server.socket.getsockname()[1])
                 self.assertGreater(server.server_port, 0)
