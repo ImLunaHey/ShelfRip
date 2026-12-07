@@ -1131,6 +1131,17 @@ def report_season_rows(have_by_season: dict, expected: dict) -> list[dict]:
     return rows
 
 
+def report_media_server(cfg: dict) -> dict:
+    """Only query an integration that belongs to the selected media server."""
+    if naming.server(cfg) != "plex":
+        return {"unsupported": True, "server_name": naming.server_name(cfg)}
+    import plex
+    try:
+        return plex.audit(cfg)
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
 def build_report() -> None:
     """Episode gaps, titles owned in several formats, and what Plex hasn't matched right."""
     import re as _re
@@ -1176,12 +1187,8 @@ def build_report() -> None:
             if seasons or notes or len(e["formats"]) > 1:
                 tv_rows.append({"title": e["title"], "year": e["year"], "formats": sorted(e["formats"], key=rank, reverse=True),
                                 "seasons": seasons, "notes": notes})
-        REPORT["step"] = "Asking Plex what it matched"
-        try:
-            import plex
-            audit = plex.audit(cfg)
-        except Exception as exc:
-            audit = {"error": str(exc)}
+        REPORT["step"] = "Checking the media-server integration"
+        audit = report_media_server(cfg)
         REPORT.update(state="done", built=time.strftime("%Y-%m-%d %H:%M"), dup_movies=dup_movies, tv=tv_rows,
                       plex=audit, counts={"movies": len(movies), "shows": len(shows)})
     except Exception as exc:
@@ -1569,7 +1576,8 @@ class Handler(review.Handler):
                 cfg = {**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **_read_config()}
                 if not cfg.get("output_root"):
                     return self.send(200, {"none": True})
-                return self.send(200, progress.compute(Path(cfg["output_root"]), int(cfg.get("job_total_discs") or 0)))
+                return self.send(200, {**progress.compute(Path(cfg["output_root"]), int(cfg.get("job_total_discs") or 0)),
+                                       "sharing": bool(cfg.get("share_discs", True))})
         except Exception as exc:
             return self.send(500, {"error": str(exc)})
         return super().do_GET()
