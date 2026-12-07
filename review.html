@@ -383,7 +383,7 @@ function poster(kind, id, season, title, cls = "", mbid = ""){
   const k = kind === "music" ? mbid : `${kind}:${id}:${season ?? ""}`, url = SHOWN[k];
   return `<div class="poster ${cls} ${url ? "has" : ""}" ${data} role="img" aria-label="Box art: ${esc(title)}" style="background-color:${tint(title)}${url ? `;background-image:url('${esc(url)}')` : ""}"><span>${esc(title)}</span></div>`;
 }
-let SOUND = true, SHARING = true, AC = null, DONATE = "";
+let SOUND = true, SHARING = true, AC = null, DONATE = "", DISCORD = "";
 function chime(kind){  // made on the spot with Web Audio: no sound files to ship
   if (!SOUND) return;
   try {
@@ -645,6 +645,17 @@ function subLine(p){
   if (lines.length) return lines.join("");
   const fits = (sc.titles || []).filter(r => /^fits/.test(r.verdict || "")).length;
   return fits ? muted(`✓ Subtitle check: the dialogue fits the episode numbers${esc(how)}.`) : "";
+}
+// Filing while the subtitle check still says other episode numbers: ask first. A disc once went
+// in as e13-e16 although its dialogue matched e09-e12 line for line.
+function confirmDialogue(p){
+  const moves = dialogueMoves(p);
+  if (!moves.length) return true;
+  const list = moves.slice(0, 6).map(m => {
+    const it = p.items[m.j], cur = m.k === null ? it.episode : (it.episodes || [])[m.k];
+    return `  e${pad(cur)} → dialogue says e${pad(m.ep)}`;
+  }).join("\n") + (moves.length > 6 ? `\n  …and ${moves.length - 6} more` : "");
+  return confirm(`The subtitle check says ${moves.length === 1 ? "one episode has" : moves.length + " episodes have"} another number:\n${list}\n\nFile with the numbers as they are now? (Cancel, then use "Use e…" to take the subtitle check's numbers.)`);
 }
 // every video (or part) whose dialogue says another episode than it has now
 function dialogueMoves(p){
@@ -1185,6 +1196,7 @@ function wire(p, i){
   $(".file", el).onclick = async () => {
     const keep = p.items.reduce((s, it) => s + filesOf(it), 0);
     const enc = p.items.filter(it => it.action === "move" && hbOn(it)).length;
+    if (!confirmDialogue(p)) return;
     if (!confirm(`Move ${keep} file(s) into ${LIBS.length > 1 ? libName(p) + " (" + libRoot(p) + ")" : LIB}?` + (enc ? `\n\nHandBrake re-encodes ${enc} of them first with your "${HB.preset}" preset, which can take a while.` : ""))) return;
     const j = await api("/api/file", {folder:p.folder, plan:p});
     if (j.problems){ if (j.plan){ discs[i] = Object.assign(j.plan, {job: p.job}); p = discs[i]; rerender(); }
@@ -2152,8 +2164,9 @@ const SET_GROUPS = [
     ["thediscdb_scan_path", "TheDiscDB scanner (optional)", "Creates a disc manifest for you to upload after filing. Choose the native scanner executable, or leave empty to find thediscdb-scan in the tools folder or on PATH. The disc must be mounted.", {pick:"file", adv:1}],
   ]},
   {id:"alerts", name:"Notifications", icon:"M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4", intro:"", items:[
-    ["notifications", "Desktop notifications", "When a rip finishes or a disc is filed."],
+    ["notifications", "Desktop and phone notifications", "When a rip finishes or a disc is filed. Turning this off stops both desktop and phone alerts."],
     ["phone_notify_url", "Phone alerts", "An ntfy.sh topic address, for example https://ntfy.sh/your-topic. Install the ntfy app and subscribe to the same topic."],
+    ["brrr_notify_url", "brrr alerts", "Paste the shared or device webhook from the brrr app (https://api.brrr.now/v1/…). Keep it private: anyone with the link can send notifications to your devices.", {link:"https://brrr.now/docs/", linkText:"brrr setup"}],
   ]},
   {id:"app", name:"Shelfrip", icon:"M4 4h16v12H4zM8 20h8", intro:"", items:[
     ["job_total_discs", "Your goal", "How many discs you plan to rip, for the ring on the Home tab. 0 = no goal.", {unit:"discs", short:1}],
@@ -2203,6 +2216,7 @@ function setField(row, meta){
   if (key === "opensubtitles_password" && (SETS.platform || "").startsWith("linux") && v) {
     ctl += `<button id="clear-password">Remove saved password</button>`;
   }
+  if (key === "brrr_notify_url" && v) ctl += `<button id="clear-brrr">Remove webhook</button>`;
   return `<div class="srow"><div class="lbl"><label for="${id}">${esc(label)}</label> ${flag}${helpHtml}</div><div class="ctl">${ctl}<span class="saved" data-saved="${key}"></span></div></div>`;
 }
 const FMTS = [["4k", "4K"], ["bluray", "Blu-ray"], ["dvd", "DVD"]];
@@ -2280,7 +2294,8 @@ function renderSettings(){
         ${adv.length ? `<button class="advtoggle" id="advt" aria-expanded="${SHOWADV}">${SHOWADV ? "Hide" : "Show"} more options (${adv.length})</button>
           <div class="sgroup ${SHOWADV ? "" : "hide"}">${adv.map(m => setField(rows[m[0]], m)).join("")}</div>` : ""}
         ${g.id === "app" ? `<div class="srow"><div class="lbl"><label>Something not working?</label><div class="help">Makes a zip of Shelfrip's logs and settings, with your keys removed, to attach to a bug report.</div></div>
-          <div class="ctl" id="probctl"><button id="probbtn">Make a problem report</button></div></div><div id="inbox"></div>` : ""}
+          <div class="ctl" id="probctl"><button id="probbtn">Make a problem report</button></div></div>${DISCORD ? `<div class="srow"><div class="lbl"><label>Questions, or want to chat?</label><div class="help">Ask other Shelfrip users and the people who make it, share test results, or follow new versions on the Shelfrip Discord. Bugs and ideas still go on GitHub or the Feedback button.</div></div>
+          <div class="ctl"><a href="${esc(DISCORD)}" target="_blank" rel="noopener" style="font-weight:600">Open the Discord</a></div></div>` : ""}<div id="inbox"></div>` : ""}
         <p class="foot2">Saved as you go, in ${esc(j.path)}. Keys are never shown again once saved.<br>
           Shelfrip ${esc((j.version||{}).current || "")} is free.${DONATE ? ` If it saves you time, you can <a href="${esc(DONATE)}" target="_blank" rel="noopener">support its development</a>.` : ""} This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by <a href="https://www.themoviedb.org/" target="_blank" rel="noopener">TMDB</a>.<br><a href="https://www.themoviedb.org/" target="_blank" rel="noopener" title="The Movie Database (TMDB)"><img src="${TMDB_LOGO}" alt="TMDB" style="height:12px;width:auto;vertical-align:middle;margin-top:6px"></a>
           Ripping is done by MakeMKV, which you install and license yourself.</p>
@@ -2301,6 +2316,12 @@ function renderSettings(){
     };
     loadSupporting();
   }
+  const clearBrrr = $("#clear-brrr", el);
+  if (clearBrrr) clearBrrr.onclick = async () => {
+    clearBrrr.disabled = true;
+    try { SETS = await api("/api/settings", {values:{brrr_notify_url:null}}); renderSettings(); }
+    catch (e) { clearBrrr.disabled = false; alert(e.message); }
+  };
   const loginStart = $("#login-start", el);
   if (loginStart) loginStart.onchange = async () => {
     loginStart.disabled = true;
@@ -2385,7 +2406,8 @@ async function loadSettings(){
   let t = "drives"; try { t = localStorage.getItem("tab") || "drives"; } catch(e){}
   if (["drives","review","library","settings"].includes(location.hash.slice(1))) t = location.hash.slice(1);  // e.g. the tray's "Review" item
   try { const v = await api("/api/version"); if (v.latest) showUpdate(v);
-        if (/^https:\/\//.test(v.donate || "")){ $("#donate").href = v.donate; $("#donate").classList.remove("hide"); DONATE = v.donate; } } catch(e){}
+        if (/^https:\/\//.test(v.donate || "")){ $("#donate").href = v.donate; $("#donate").classList.remove("hide"); DONATE = v.donate; }
+        if (/^https:\/\//.test(v.discord || "")) DISCORD = v.discord; } catch(e){}
   try { const s = await api("/api/settings"); SOUND = ((s.settings||[]).find(x => x.key === "sounds") || {value:true}).value !== false; SHARING = ((s.settings||[]).find(x => x.key === "share_discs") || {value:true}).value !== false; if (s.first_run || (s.setup||[]).some(x => !x.ok && x.required)) t = "settings"; } catch(e){}
   await loadProgress(false);
   showTab(t);
@@ -2478,6 +2500,7 @@ function feedbackDialog(pre){
         <a href="#" id="fblsee" style="font-size:12px">See what's sent</a></label>
         <pre id="fblview" class="hide" style="max-height:220px;overflow:auto;font-size:11px;white-space:pre-wrap;background:var(--panel2, rgba(127,127,127,.08));padding:8px;border-radius:6px;margin:0"></pre>` : ""}
       ${FBKIND === "problem" ? `<div id="fbprob" style="font-size:13px;color:var(--muted)">Posting on GitHub instead? <button id="fbrep">Make a problem report</button> and attach it to a <a href="#" id="fbgh2">GitHub issue</a>.</div>` : ""}
+      ${DISCORD ? `<div style="font-size:13px;color:var(--muted)">Just a quick question? Ask on the <a href="${esc(DISCORD)}" target="_blank" rel="noopener">Shelfrip Discord</a>.</div>` : ""}
       <div id="fbmsg" style="font-size:13px"></div>
       <div class="row" style="align-items:center"><button class="primary" id="fbgo">Send</button><button id="fbx">Cancel</button>
         <span style="flex:1"></span><a href="#" id="fbgh" style="font-size:13px">Post on GitHub instead</a></div></div>`;

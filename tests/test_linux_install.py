@@ -171,7 +171,9 @@ class Installation(unittest.TestCase):
                     try:
                         if request("/api/version")["current"] == "99.0.0":
                             break
-                    except OSError:
+                    except (OSError, http.client.HTTPException):
+                        # The old process may exit after headers but before the body.
+                        # Keep waiting for a complete response from the new version.
                         pass
                     time.sleep(0.05)
                 else:
