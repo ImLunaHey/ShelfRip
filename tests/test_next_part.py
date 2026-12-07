@@ -43,7 +43,7 @@ def file_episodes(season, numbers):
         (folder / f"Partshow (2009) - s{season:02d}e{e:02d}.mkv").write_bytes(b"")
 
 
-def plan(label, n=8):
+def plan(label, n=8, **label_info):
     titles = [{"title_id": i, "output_file": f"t{i:02d}.mkv", "duration_seconds": 25 * 60 + i,
                "size_bytes": 1_000_000_000, "chapters": 6, "streams": []} for i in range(n)]
     folder = TMP / "rip" / f"{label}__1"
@@ -52,7 +52,7 @@ def plan(label, n=8):
     lib = identify.index_library(TMP / "lib", cfg)
     warnings = []
     p = identify.plan_tv(folder, TMP / "rip", {"titles": titles, "disc_label": label}, titles,
-                         identify.parse_label(label), FakeTMDB(), lib, None, cfg, warnings)
+                         {**identify.parse_label(label), **label_info}, FakeTMDB(), lib, None, cfg, warnings)
     return [(it["season"], it["episode"]) for it in p["items"] if it["role"] == "episode"]
 
 
@@ -61,6 +61,14 @@ class NextPart(unittest.TestCase):
         file_episodes(1, range(1, 15))
         file_episodes(2, range(1, 13))
         self.assertEqual(plan("PARTSHOW_P6_D1"), [(2, e) for e in range(13, 21)])
+
+    def test_previous_part_ending_a_season_rolls_over(self):
+        # PR #52 review: carrying on from a part that ended on the season's last episode (s01e14)
+        # gave s01e15-e16, which TMDB doesn't have, instead of s02e01-e02
+        import shutil
+        shutil.rmtree(TMP / "lib", ignore_errors=True)
+        self.assertEqual(plan("PARTSHOW_P3_D1", n=2, season=1, continue_from=14), [(2, 1), (2, 2)])
+        self.assertEqual(plan("PARTSHOW_P2_D2", n=2, season=1, continue_from=10), [(1, 11), (1, 12)])
 
 
 if __name__ == "__main__":

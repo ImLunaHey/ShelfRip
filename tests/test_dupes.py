@@ -322,7 +322,7 @@ class RipDisc(unittest.TestCase):
         disc = disc or {"titles": [title(0, 7200, "1,2,3"), title(1, 7200, "1,2,3"), title(2, 600, "7")]}
         calls = []
 
-        def fake(cfg, args, logfile=None, on_progress=None, device="", on_phase=None):
+        def fake(cfg, args, logfile=None, on_progress=None, device="", on_phase=None, timeout=0):
             calls.append(args)
             if args[1] == "info":
                 return 0, "info"
@@ -440,7 +440,7 @@ class RipDisc(unittest.TestCase):
         lost = ('MSG:2024,0,1,"Unknown device - \'J:\'","Unknown device - \'%1\'","J:"\n'
                 'MSG:5010,0,0,"Failed to open disc","Failed to open disc"')
 
-        def fake(cfg, args, logfile=None, on_progress=None, device="", on_phase=None):
+        def fake(cfg, args, logfile=None, on_progress=None, device="", on_phase=None, timeout=0):
             calls.append(args)
             return (0, "info") if args[1] == "info" else (1, lost)
 

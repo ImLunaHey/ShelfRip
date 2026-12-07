@@ -13,16 +13,21 @@ catch { console.log("skipped: this Node has no node:sqlite (needs 22.5 or later)
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const worker = (await import(pathToFileURL(path.join(ROOT, "server", "worker.js")).href)).default;
 
-// just enough of D1: prepare().bind().first()/all()/run()
+// just enough of D1: prepare().bind().first()/all()/run(), batch(); counts the queries asked
 function d1(db) {
+  const shim = { queries: 0 };
   const wrap = (sql, args = []) => ({
     bind: (...a) => wrap(sql, a),
-    first: async () => db.prepare(sql).get(...args) ?? null,
-    all: async () => ({ results: db.prepare(sql).all(...args) }),
-    run: async () => db.prepare(sql).run(...args),
+    first: async () => { shim.queries++; return db.prepare(sql).get(...args) ?? null; },
+    all: async () => { shim.queries++; return { results: db.prepare(sql).all(...args) }; },
+    run: async () => { shim.queries++; return db.prepare(sql).run(...args); },
   });
-  return { prepare: sql => wrap(sql) };
+  shim.prepare = sql => wrap(sql);
+  shim.batch = async list => Promise.all(list.map(st => st.all()));
+  return shim;
 }
+// the Workers cache, for /v1/export: never a hit here
+globalThis.caches ??= { default: { match: async () => undefined, put: async () => {} } };
 
 function freshEnv({ oldSchema = false } = {}) {
   const db = new DatabaseSync(":memory:");
@@ -224,7 +229,7 @@ const tests = {
       assert.equal(u.searchParams.get("api_key"), "secretkey");
       assert.equal(u.searchParams.get("query"), "The Matrix");
       for (const p of ["/v1/tmdb/movie/603", "/v1/tmdb/tv/1399/season/2", "/v1/tmdb/tv/1399/external_ids",
-                       "/v1/tmdb/movie/603/credits", "/v1/tmdb/tv/1399/aggregate_credits", "/v1/tmdb/configuration"])
+                       "/v1/tmdb/movie/603/credits", "/v1/tmdb/tv/1399/aggregate_credits", "/v1/tmdb/tv/1399/images", "/v1/tmdb/configuration"])
         assert.equal((await call(env, "GET", p)).status, 200, p);
       // anything else is refused before TMDB is asked
       const before = seen.length;
@@ -278,6 +283,31 @@ const tests = {
     const one = await (await admin("feedback/logs?id=" + list.feedback[0].id)).json();
     assert.equal(one.logs, logs);
     assert.equal((await admin("feedback/logs?id=999")).status, 404);
+  },
+
+  async "export: every disc's answer from a few queries, same as looking each one up"() {
+    // 2026-12-05: with ~950 discs the export ran 3 queries per disc and failed with a 500
+    const env = freshEnv();
+    const N = 40;
+    for (let i = 0; i < N; i++) {
+      const f = filing(1);
+      f.disc.content_hash = i.toString(16).padStart(32, "0");
+      f.disc.label = "DISC_" + i;
+      assert.equal((await call(env, "POST", "/v1/submit", f)).status, 200);
+    }
+    const two = filing(2); two.disc.content_hash = (5).toString(16).padStart(32, "0"); two.disc.label = "DISC_5";
+    assert.equal((await call(env, "POST", "/v1/submit", two)).status, 200);
+    env.DB.queries = 0;
+    const { status, body } = await call(env, "GET", "/v1/export");
+    assert.equal(status, 200);
+    assert.ok(env.DB.queries <= 5, `export asked ${env.DB.queries} queries`);
+    assert.equal(body.discs.length, N);
+    const five = body.discs.find(d => d.disc_key === "h:" + (5).toString(16).padStart(32, "0"));
+    const one = await call(env, "GET", "/v1/disc?h=" + (5).toString(16).padStart(32, "0"));
+    const { found, disc_key, ...want } = one.body;
+    const { disc_key: _k, ...got } = five;
+    assert.deepEqual(got, want);
+    assert.equal(got.submitters, 2);
   },
 };
 
