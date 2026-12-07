@@ -1,4 +1,5 @@
 """Real detached application lifecycle, with no drives, user data or desktop."""
+import http.client
 import json
 import os
 import socket
@@ -19,6 +20,14 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class TrayFallback(unittest.TestCase):
+    def test_loopback_server_binds_without_dns(self):
+        import app
+        with patch.object(socket, "getfqdn", side_effect=AssertionError("DNS lookup during startup")):
+            with app.Server(("127.0.0.1", 0), app.Handler) as server:
+                self.assertEqual(server.server_name, "127.0.0.1")
+                self.assertEqual(server.server_port, server.socket.getsockname()[1])
+                self.assertGreater(server.server_port, 0)
+
     def test_missing_native_libraries_report_a_usable_error(self):
         import contextlib
         import io
@@ -62,7 +71,7 @@ class TrayFallback(unittest.TestCase):
         self.assertFalse(tray.ok)
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "Linux detached lifecycle")
+@unittest.skipUnless(sys.platform.startswith("linux") or sys.platform == "darwin", "POSIX detached lifecycle")
 class Background(unittest.TestCase):
     def test_failed_start_is_reported_and_log_is_private(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -93,17 +102,29 @@ class Background(unittest.TestCase):
                 with urllib.request.urlopen(req, timeout=5) as response:
                     return json.load(response)
 
+            def launch():
+                # background.launch allows 30s to start and 3s to clean up on failure.
+                try:
+                    result = subprocess.run(launcher, env=env, capture_output=True, text=True, timeout=40)
+                except subprocess.TimeoutExpired:
+                    self.fail("Launcher timed out. Startup log:\n" + startup_log())
+                self.assertEqual(result.returncode, 0, result.stderr + "\n" + startup_log())
+                return result
+
+            def startup_log():
+                log = data / "shelfrip.log"
+                return log.read_text(errors="replace") if log.exists() else "No startup log created."
+
             try:
-                started = subprocess.run(launcher, env=env, capture_output=True, text=True, timeout=20)
-                self.assertEqual(started.returncode, 0, started.stderr)
+                started = launch()
                 self.assertIn("started in the background", started.stdout)
                 settings = request("/api/settings")
                 self.assertTrue(settings["desktop"]["background"])
                 self.assertFalse(settings["desktop"]["tray_active"])
-                self.assertIn("No graphical session", settings["desktop"]["tray_error"])
+                self.assertIn("not implemented" if sys.platform == "darwin" else "No graphical session",
+                              settings["desktop"]["tray_error"])
                 boot = request("/api/drives")["boot"]
-                again = subprocess.run(launcher, env=env, capture_output=True, text=True, timeout=20)
-                self.assertEqual(again.returncode, 0, again.stderr)
+                again = launch()
                 self.assertIn("already running", again.stdout)
                 self.assertEqual(request("/api/drives")["boot"], boot)
                 self.assertTrue(request("/api/restart", True)["ok"])
@@ -112,7 +133,7 @@ class Background(unittest.TestCase):
                     try:
                         if request("/api/drives")["boot"] != boot:
                             break
-                    except OSError:
+                    except (OSError, http.client.HTTPException):
                         pass
                     time.sleep(0.05)
                 else:
@@ -125,6 +146,8 @@ class Background(unittest.TestCase):
                         request("/api/version")
                     except OSError:
                         break
+                    except http.client.HTTPException:
+                        pass  # An interrupted response is not proof the listener has closed.
                     time.sleep(0.05)
                 else:
                     self.fail("Detached instance did not quit")
@@ -132,7 +155,7 @@ class Background(unittest.TestCase):
             finally:
                 try:
                     request("/api/quit", True)
-                except OSError:
+                except (OSError, http.client.HTTPException):
                     pass
 
 
