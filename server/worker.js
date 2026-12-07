@@ -41,7 +41,7 @@ const PER_IP_FEEDBACK = 40;
 const PER_IP_TMDB = 3000;       // TMDB calls a day that miss the cache (a disc takes about 5 to 40)
 const TMDB_CACHE_SECONDS = 86400;
 // The TMDB calls the app makes (identify, crosscheck, subcheck, health): nothing else is passed on.
-const TMDB_PATHS = /^\/(?:search\/(?:movie|tv)|configuration|movie\/\d{1,9}(?:\/(?:credits|external_ids))?|tv\/\d{1,9}(?:\/(?:external_ids|aggregate_credits|season\/\d{1,4}))?)$/;
+const TMDB_PATHS = /^\/(?:search\/(?:movie|tv)|configuration|movie\/\d{1,9}(?:\/(?:credits|external_ids))?|tv\/\d{1,9}(?:\/(?:images|external_ids|aggregate_credits|season\/\d{1,4}))?)$/;
 const TMDB_PARAMS = new Set(["query", "year", "primary_release_year", "first_air_date_year", "include_adult", "language", "page"]);
 const CONFIRM = 2;              // weighted votes that must agree before an answer counts as confirmed
 const ACCEPTED_WEIGHT = 0.5;    // a title filed exactly as our answer showed it (1 for anything else)
@@ -392,12 +392,34 @@ async function exportAll(req, env, ctx) {
   const cache = caches.default, ck = new Request(new URL("/v1/export", req.url).toString());
   const hit = await cache.match(ck);
   if (hit) return hit;
-  const { results } = await env.DB.prepare(
-    `SELECT DISTINCT disc_key FROM submissions WHERE hidden = 0 UNION SELECT disc_key FROM locks`).all();
+  // Three queries in all, grouped here: asking per disc (answerFor) ran three queries for each of
+  // ~950 discs, past Cloudflare's per-request query limit, and the export failed with a 500.
+  const [locks, subs, reps] = await env.DB.batch([
+    env.DB.prepare("SELECT disc_key, answer FROM locks"),
+    env.DB.prepare(`SELECT * FROM submissions WHERE hidden = 0
+       AND install NOT IN (SELECT install FROM blocked) ORDER BY created DESC`),
+    env.DB.prepare(`SELECT disc_key, alt_key, install, kind, tmdb_id, season FROM reports
+       WHERE install NOT IN (SELECT install FROM blocked)`),
+  ]);
+  const group = rows => {
+    const by = new Map();
+    for (const r of rows || []) {
+      for (const k of new Set([r.disc_key, r.alt_key].filter(Boolean))) {
+        if (!by.has(k)) by.set(k, []);
+        by.get(k).push(r);
+      }
+    }
+    return by;
+  };
+  const bySub = group(subs.results), byRep = group(reps.results);
+  const locked = new Map((locks.results || []).map(r => [r.disc_key, r.answer]));
+  const keys = new Set([...(subs.results || []).map(r => r.disc_key), ...locked.keys()]);
   const discs = [];
-  for (const r of results) {
-    const a = await answerFor(env, r.disc_key);
-    if (a && !a.disputed) discs.push({ disc_key: r.disc_key, ...a });
+  for (const key of keys) {
+    let a;
+    if (locked.has(key)) a = { ...JSON.parse(locked.get(key)), locked: true, confidence: 100 };
+    else a = consensus((bySub.get(key) || []).slice(0, 500), byRep.get(key) || []);
+    if (a && !a.disputed) discs.push({ disc_key: key, ...a });
   }
   const res = json({ license: "CC0-1.0", exported_at: new Date().toISOString(), discs }, 200,
     { "Cache-Control": "public, max-age=3600" });
