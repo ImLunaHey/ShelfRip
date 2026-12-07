@@ -73,21 +73,21 @@ class Settings(unittest.TestCase):
         self.assertIs(identify.library_cfg(cfg, ""), cfg)
 
     def test_settings_page_checks_the_list(self):
-        import app
+        import settings
         main, k4 = lib(), lib()
-        got = app._clean_libraries([{"name": " 4K ", "path": str(k4), "formats": ["4k", "x"]}, {"path": ""}, "junk"], str(main))
+        got = settings.clean_libraries([{"name": " 4K ", "path": str(k4), "formats": ["4k", "x"]}, {"path": ""}, "junk"], str(main))
         self.assertEqual(got, [{"name": "4K", "path": str(k4), "formats": ["4k"]}, {"name": "", "path": "", "formats": []}])
         with self.assertRaises(ValueError):
-            app._clean_libraries([{"path": str(main)}], str(main))
+            settings.clean_libraries([{"path": str(main)}], str(main))
         with self.assertRaises(ValueError):
-            app._clean_libraries([{"path": "just a name"}], str(main))
+            settings.clean_libraries([{"path": "just a name"}], str(main))
 
     def test_rip_folder_inside_another_library_is_flagged(self):
-        import app
+        import setup_checks
         main, k4 = lib(), lib()
         cfg = config(main, {"name": "4K", "path": str(k4)})
-        self.assertEqual(app.rip_folder_in_library(str(k4 / "Ripped"), cfg), str(k4))
-        self.assertEqual(app.rip_folder_in_library(str(k4 / "Ripped"), {**cfg, "multiple_libraries": False}), "")
+        self.assertEqual(setup_checks.rip_folder_in_library(str(k4 / "Ripped"), cfg), str(k4))
+        self.assertEqual(setup_checks.rip_folder_in_library(str(k4 / "Ripped"), {**cfg, "multiple_libraries": False}), "")
 
 
 class Retarget(unittest.TestCase):

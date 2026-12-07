@@ -40,7 +40,7 @@ if "--session" in sys.argv:
     import desktop
     import linux_keyring
     import linux_tray
-    import app
+    import settings
     import paths
     import linux_window
     import linux_install
@@ -86,19 +86,19 @@ if "--session" in sys.argv:
         def test_real_keyring_save_replacement_and_removal(self):
             password = " test-only ü\n"
             paths.write_config({})
-            app._save_settings({"opensubtitles_password": password})
+            settings.save_values({"opensubtitles_password": password})
             first = json.loads(paths.CONFIG_PATH.read_text())["opensubtitles_password"]
             self.assertTrue(linux_keyring.is_reference(first))
             self.assertEqual(linux_keyring.lookup(first), password)
             self.assertNotIn(password, paths.CONFIG_PATH.read_text())
             try:
-                app._save_settings({"opensubtitles_password": "replacement test-only"})
+                settings.save_values({"opensubtitles_password": "replacement test-only"})
                 second = json.loads(paths.CONFIG_PATH.read_text())["opensubtitles_password"]
                 self.assertNotEqual(first, second)
                 self.assertEqual(linux_keyring.lookup(second), "replacement test-only")
                 with self.assertRaises(linux_keyring.KeyringError):
                     linux_keyring.lookup(first)
-                app._save_settings({"opensubtitles_password": None})
+                settings.save_values({"opensubtitles_password": None})
                 with self.assertRaises(linux_keyring.KeyringError):
                     linux_keyring.lookup(second)
             finally:
