@@ -95,6 +95,7 @@ class DiscNumbers(unittest.TestCase):
         ripper = app.Ripper.__new__(app.Ripper)
         ripper.drives = [{'device':'fixture-drive','loaded':True,'disc_label':'Naruto_D2'}]
         ripper.busy = {}; ripper.finished = {}; ripper.match = {}; ripper.auto = False; ripper.error = ''
+        ripper.rip_request = {}
         plan = {**self.plan,'folder':self.folder.name,'disc_number':4,
                 'disc_number_source':'user','disc_number_confirmed':True}
         with ExitStack() as stack:

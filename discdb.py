@@ -256,6 +256,26 @@ def learned(label: str) -> dict | None:
     return hit
 
 
+PART = re.compile(r"\b(P|PT|PART)\s?(\d{1,2})\b")
+
+
+def learned_previous_part(label: str) -> dict | None:
+    """A TV set sold in parts ('FAIRY_TAIL_P12_D1'): what the part just before it was filed as,
+    so Part 12 carries on from where Part 11 ended instead of guessing the season afresh (it once
+    filled a gap left by parts not ripped yet). Only the part directly before counts."""
+    k = label_key(label)
+    m = PART.search(k)
+    if not m or int(m.group(2)) < 2:
+        return None
+    data = _load()
+    n = int(m.group(2)) - 1
+    for spelling in (f"{m.group(1)}{n}", f"{m.group(1)} {n}", f"{m.group(1)}{n:02d}"):
+        hit = data.get(k[:m.start()] + spelling + k[m.end():])
+        if hit and hit.get("kind") == "tv":
+            return hit
+    return None
+
+
 def remember(label: str, plan: dict) -> None:
     """Called when a disc is filed: remember label -> confirmed match. Films keep a trailing
     number in the key, so filing 'THE_SANTA_CLAUSE_2' doesn't overwrite 'THE_SANTA_CLAUSE'."""
