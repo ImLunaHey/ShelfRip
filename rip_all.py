@@ -95,6 +95,7 @@ LOG_LINES: deque = deque(maxlen=300)
 STATUS: dict[str, dict] = {}
 PROCS: dict[str, subprocess.Popen] = {}
 PICKS: dict[str, dict] = {}  # drives waiting for you to choose titles: {device: {"event", "ids"}}
+ON_TITLES: list = []  # (device, label, titles), after duplicate detection
 ON_DONE: list = []
 
 
@@ -1114,6 +1115,11 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
     prefs = track_selection.preferences(cfg)
     st["track_preferences"] = prefs
     st["titles"] = title_summary(disc, prefs)  # what's on the disc, for the drive card
+    for cb in ON_TITLES:
+        try:
+            cb(device, label, disc["titles"])
+        except Exception as exc:
+            log(f"{device}: couldn't update the disc guess ({exc})")
     if (cfg.get("choose_titles") or cfg.get("choose_tracks")) and disc["titles"] and not st.get("cancel"):
         picked = wait_for_picks(device, label, st, disc)
         if picked is None:
