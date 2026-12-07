@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 APP_NAME = "Shelfrip"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.0"  # x-release-please-version
 # Shown to the web services the app talks to (MusicBrainz asks every app for one).
 APP_URL = "https://github.com/Shelfrip/ShelfRip"
 USER_AGENT = f"Shelfrip/{APP_VERSION} ( {APP_URL} )"
@@ -32,6 +32,8 @@ USER_AGENT = f"Shelfrip/{APP_VERSION} ( {APP_URL} )"
 UPDATE_REPO = "Shelfrip/ShelfRip"
 # Where the Donate button goes (empty hides it)
 DONATE_URL = "https://ko-fi.com/shelfrip"
+# Invite to the Shelfrip Discord, shown in Settings and the Feedback window (empty hides it)
+DISCORD_URL = "https://discord.gg/NZYd8VJkgP"
 # The shared Shelfrip disc database (server/ in the repository). Empty = off. "community_url" in config.json overrides it.
 COMMUNITY_URL = "https://shelfrip-db.shelfrip.workers.dev"
 
