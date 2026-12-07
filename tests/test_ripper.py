@@ -17,7 +17,7 @@ class RipperServices(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        for name in ('ON_EJECT', 'ON_DONE', 'ON_LOW_SPACE', 'ON_CHOOSE', 'ON_ERROR'):
+        for name in ('ON_TITLES', 'ON_EJECT', 'ON_DONE', 'ON_LOW_SPACE', 'ON_CHOOSE', 'ON_ERROR'):
             self.stack.enter_context(patch.object(rip_all, name, []))
         self.stack.enter_context(patch.object(ripper, 'read_config', return_value={
             'auto_rip': True, 'offer_error_reports': False}))
@@ -51,6 +51,7 @@ class RipperServices(unittest.TestCase):
             self.assertEqual(leftovers.call_count, 2)
 
     def test_completion_callback_plans_and_notifies(self):
+        self.assertEqual(rip_all.ON_TITLES, [self.ripper.refine_guess])
         self.assertEqual(rip_all.ON_EJECT, [self.ripper.after_eject])
         self.thread.assert_called_once_with(target=self.ripper.loop, daemon=True)
         self.thread.return_value.start.assert_called_once()

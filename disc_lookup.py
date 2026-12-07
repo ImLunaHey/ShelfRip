@@ -61,7 +61,8 @@ def identify_disc(dev: str, label: str, cfg: dict) -> dict | None:
                                and str(t.get("season")).isdigit() and str(t.get("episode")).isdigit()]
                         return {"kind": kind, "title": item.get("title"), "year": str(item.get("year") or ""),
                                 "tmdb_id": str((item.get("externalids") or {}).get("tmdb") or ""),
-                                "episodes": eps, "how": "TheDiscDB"}
+                                "episodes": eps, "how": "TheDiscDB",
+                                **identify.database_disc_number(d.get("name") or "")}
         except Exception:
             pass
     prev = discdb.learned(label)
@@ -71,7 +72,7 @@ def identify_disc(dev: str, label: str, cfg: dict) -> dict | None:
     return None
 
 
-def label_guess(label: str, tmdb) -> dict | None:
+def label_guess(label: str, tmdb, titles: list[dict] | None = None) -> dict | None:
     """Best TMDB guess from a disc label alone, just for the drive card's box art before the rip
     ('GAME_OF_THRONES_S2_D1' -> Game of Thrones, season 2). Never used to skip or name anything."""
     if not tmdb or not label:
@@ -84,7 +85,8 @@ def label_guess(label: str, tmdb) -> dict | None:
         query = query[:m.start()].strip()
     if len(query) < 3:
         return None
-    order = ("tv", "movie") if info.get("season") or info.get("episodes") else ("movie", "tv")
+    evidence = identify.episode_evidence(titles or [])
+    order = ("tv", "movie") if info.get("season") or info.get("episodes") or evidence else ("movie", "tv")
     for kind in order:
         found = tmdb.search(kind, query)[:5]
         dated = lambda r: (r.get("release_date") if kind == "movie" else r.get("first_air_date")) or ""
@@ -96,7 +98,8 @@ def label_guess(label: str, tmdb) -> dict | None:
             return {"kind": kind, "title": title, "tmdb_id": str(r["id"]),
                     "year": identify.year_of(r.get("release_date") if kind == "movie" else r.get("first_air_date")),
                     "season": (info.get("season") or 1) if kind == "tv" else None,
-                    "how": "its disc label (a guess until it's named)"}
+                    "provisional": True,
+                    "how": (evidence + " (a guess until reviewed)") if evidence else "its disc label (a guess until it's named)"}
     return None
 
 

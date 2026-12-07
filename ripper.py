@@ -50,6 +50,7 @@ class Ripper:
         self._told_folder = ""
         self._locks_checked = False
         self.beat = time.time()
+        rip_all.ON_TITLES.append(self.refine_guess)
         rip_all.ON_EJECT.append(self.after_eject)
         rip_all.ON_DONE.append(self.after_rip)
         rip_all.ON_LOW_SPACE.append(lambda why: self.notify("Rip folder is full", why))
@@ -242,7 +243,8 @@ class Ripper:
             eps = ident.get("episodes") or []
             self.match[d["device"]] = {"label": d["disc_label"], "kind": ident["kind"], "title": ident.get("title") or "",
                                        "year": ident.get("year") or "", "tmdb_id": ident.get("tmdb_id") or "",
-                                       "season": eps[0][0] if eps else None, "how": ident.get("how") or ""}
+                                       "season": eps[0][0] if eps else None, "how": ident.get("how") or "",
+                                       **identify.disc_number_info(ident, d["disc_label"])}
         else:  # box art only: a TMDB guess from the label, so the card isn't a blank circle while it rips
             try:
                 guess = label_guess(d["disc_label"], self.review.TMDB)
@@ -251,6 +253,20 @@ class Ripper:
             if guess:
                 self.match[d["device"]] = {"label": d["disc_label"], **guess}
         return ident or {}  # {} = looked, not recognised (in_plex_already won't look again)
+
+    def refine_guess(self, device: str, label: str, titles: list[dict]) -> None:
+        """Reconsider label-only box art when the scan supplies episode evidence."""
+        old = self.match.get(device)
+        if old and old.get("label") == label and not old.get("provisional"):
+            return  # an identified disc takes precedence over a runtime guess
+        if not identify.episode_evidence(titles):
+            return
+        try:
+            guess = label_guess(label, self.review.TMDB, titles)
+            if guess:
+                self.match[device] = {"label": label, **guess}
+        except Exception as exc:
+            rip_all.log(f"{device}: couldn't refine the disc-label guess ({exc})")
 
     def after_rip(self, disc: dict, out_dir) -> None:
         """Name the new rip straight away so it's waiting on the Review tab."""
@@ -308,6 +324,11 @@ class Ripper:
                               "season": p.get("season"), "folder": p["folder"], "how": "named for review"}
             elif m and m.get("label") == d["label"]:
                 d["match"] = m
+            if d["loaded"]:
+                d.update(identify.disc_number_info(p or d.get("match") or {}, d["label"]))
+                if p and d.get("match"):
+                    self.match[d["device"]] = {**d["match"], "label": d["label"],
+                                               **identify.disc_number_info(p)}
             fs = self.review.filing_status(p) if p else None
             if fs:
                 d["filing"] = fs
