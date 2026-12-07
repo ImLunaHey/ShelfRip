@@ -270,13 +270,16 @@ def make_handler(services: WebServices):
                     elif act == "cancel":
                         if not rip_all.cancel(str(b.get("device") or "")):
                             return self.send(200, {"error": "That drive isn't ripping."})
+                    elif act == "track_preview":
+                        if not rip_all.update_track_options(str(b.get("device") or ""), b.get("track_options")):
+                            return self.send(200, {"error": "That drive isn't waiting for a selection any more."})
                     elif act == "choose":  # the titles you ticked on a drive waiting for them
                         ids = b.get("ids")
                         if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
                             return self.send(200, {"error": "Tick the titles to rip first."})
                         if not ids:
                             return self.send(200, {"error": "Tick at least one title, or cancel the rip."})
-                        if not rip_all.choose(str(b.get("device") or ""), ids):
+                        if not rip_all.choose(str(b.get("device") or ""), ids, b.get("track_options")):
                             return self.send(200, {"error": "That drive isn't waiting for titles any more."})
                     elif act == "eject":
                         dev = str(b.get("device") or "")

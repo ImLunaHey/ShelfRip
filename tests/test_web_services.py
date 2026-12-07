@@ -39,6 +39,31 @@ class WebServices(unittest.TestCase):
             services.save_settings.assert_called_once_with({'sounds': False})
             handler.send.assert_called_once_with(200, {'ok': True, 'label': label})
 
+    def test_track_selection_routes_forward_options(self):
+        options = {'keep_audio_languages': 'eng'}
+        for action, target in (('track_preview', 'update_track_options'), ('choose', 'choose')):
+            with self.subTest(action=action):
+                services = self.services('tracks')
+                handler = object.__new__(web.make_handler(services))
+                handler.path, handler.headers, handler.send = '/api/rip', {}, Mock()
+                handler.body = lambda: {'action': action, 'device': 'fixture', 'ids': [1], 'track_options': options}
+                with patch.object(web.rip_all, target, return_value=True) as update:
+                    handler.do_POST()
+                if action == 'choose':
+                    update.assert_called_once_with('fixture', [1], options)
+                else:
+                    update.assert_called_once_with('fixture', options)
+                self.assertTrue(handler.send.call_args.args[1]['ok'])
+                services.lifecycle.ripper.wake.set.assert_called_once()
+
+    def test_invalid_track_settings_do_not_write_config(self):
+        import settings
+        with patch.object(settings, 'read_config', return_value={}), \
+                patch.object(settings.paths, 'write_config') as write:
+            with self.assertRaises(ValueError):
+                settings.save_values({'keep_audio_languages': 'none'})
+            write.assert_not_called()
+
     def test_server_routes_stop_request_to_its_lifecycle(self):
         lifecycle = SimpleNamespace(stop_requested=False, quit_app=Mock())
         with patch.object(web.socket, 'getfqdn', side_effect=AssertionError('loopback bind must not resolve DNS')):
