@@ -991,6 +991,32 @@ function wireProviders(el,p,apply){
   }catch(e){status.textContent=e.message;}};
 }
 
+function discNumberText(p){
+  return Number.isInteger(p.disc_number) && p.disc_number > 0 && p.disc_number <= 999
+    ? `Disc ${p.disc_number}${p.disc_number_confirmed ? '' : ' (guess)'}` : '';
+}
+function discNumberSource(p){
+  if(p.disc_number_source === 'user') return p.disc_number == null ? 'Marked unknown in Review' : 'Confirmed in Review';
+  if(!discNumberText(p)) return '';
+  return p.disc_number_source === 'database' ? 'Guessed from the database disc name' : 'Guessed from the volume label';
+}
+function wireDiscNumber(el,p,msg,rerender){
+  const button=$('.disc-number-save',el);
+  if(!button) return;
+  button.onclick=async()=>{
+    const input=$('.disc-number-value',el), value=input.value.trim();
+    if(value && !/^[1-9][0-9]{0,2}$/.test(value)){msg.textContent='Disc number must be 1–999, or blank for unknown.';return;}
+    el.dispatchEvent(new Event('change'));
+    button.disabled=true;
+    try{
+      const result=await api('/api/discnumber',{folder:p.folder,number:value || null});
+      Object.assign(p,result.disc_number_info,{hold:true,edited:true});
+      if(p.auto) p.auto.blocked=['you chose to review it'];
+      rerender();
+    }catch(e){msg.textContent=e.message;button.disabled=false;}
+  };
+}
+
 function destinationLine(path){
   const leaf = String(path).split(/[\\/]/).pop();
   return `<details class="destination"><summary>${esc(leaf)}</summary><span class="full-path">${esc(path)}</span></details>`;
@@ -1038,10 +1064,15 @@ function card(p, i){
           <div class="row">${confChip(p)}<span class="chip">${kind}</span><span class="chip">${esc(p.format)}</span>
             ${p.metadata_provider === "tvdb" ? `<a class="chip" href="https://thetvdb.com/dereferrer/series/${esc(p.provider_id)}" target="_blank" rel="noopener">TheTVDB ${esc(p.provider_id)} · ${esc(p.tvdb?.order_name || p.episode_order)}</a>` : p.metadata_provider === "anidb" ? `<a class="chip" href="https://anidb.net/anime/${esc(p.provider_id)}" target="_blank" rel="noopener">AniDB ${esc(p.provider_id)} · AniDB order</a>` : p.tmdb_id ? `<a class="chip" href="https://www.themoviedb.org/${p.kind==="tv"?"tv":"movie"}/${esc(p.tmdb_id)}" target="_blank" rel="noopener">TMDB ${esc(p.tmdb_id)}</a>` : `<span class="chip warnc">no TMDB match</span>`}
             <span class="chip">disc: ${esc(p.disc_label)}</span></div>
-          <div class="title">${esc(p.title)}${p.year ? ` (${esc(p.year)})` : ""}${p.kind === "tv" && epRange(p) ? `<div style="color:var(--muted);font-size:18px;font-weight:500;margin-top:2px">${esc(epRange(p))}</div>` : ""}</div>
+          <div class="title">${esc(p.title)}${p.year ? ` (${esc(p.year)})` : ""}${discNumberText(p) ? ` · ${esc(discNumberText(p))}` : ''}${p.kind === "tv" && epRange(p) ? `<div style="color:var(--muted);font-size:18px;font-weight:500;margin-top:2px">${esc(epRange(p))}</div>` : ""}</div>
           <div class="blurb" style="color:var(--muted);max-width:640px;font-size:13px"></div>
           ${p.match_source ? `<div style="color:var(--muted);font-size:12px">Matched via ${esc(p.match_source)}</div>` : ""}
           <div class="row"><span>Does the cover match the disc in your hand?</span><button class="chg">No, pick the right one</button></div>
+          <div class="row" style="flex-wrap:wrap;margin-top:8px">
+            <label>Disc number <input class="disc-number-value" type="number" min="1" max="999" step="1" placeholder="Unknown" value="${esc(p.disc_number ?? '')}" style="width:90px"></label>
+            <button type="button" class="disc-number-save">Save disc number</button>
+          </div>
+          <p class="help">${esc(discNumberSource(p))}${discNumberSource(p) ? '. ' : ''}Leave blank for unknown. Saving this number does not change episode numbers or file paths.</p>
         </div>
       </div>
       ${providerPanel(p)}
@@ -1253,6 +1284,7 @@ function wire(p, i){
     } catch(e){ msg.textContent = e.message; so.disabled = false; }
   };
   if (p.kind === "music") return wireMusic(p, i, msg, rerender);
+  wireDiscNumber(el,p,msg,rerender);
   el.querySelectorAll(".play").forEach(b => b.onclick = () => api("/api/play", {folder:p.folder, source:p.items[b.dataset.j].source}).catch(e => msg.textContent = e.message));
   el.querySelectorAll(".actb").forEach(b => b.onclick = () => { el.dispatchEvent(new Event("change")); p.items[b.dataset.j].action = b.dataset.v; rerender(); });
   el.querySelectorAll(".typ").forEach(s => s.onchange = () => { setType(p, p.items[s.dataset.j], s.value); rerender(); });
@@ -1669,7 +1701,7 @@ function driveCard(d){
   // Filing uses the already-reviewed files; correction is available through Review beforehand.
   const m = d.match, fil = d.filing, live = d.ripping || d.elsewhere, busy = live || fil, ready = d.already && !busy && !d.filed;
   const pc = fil ? fil.pct : pctOf(d);
-  const name = m ? `${m.title}${m.kind === "tv" && m.season ? ` · Season ${m.season}` : m.year ? ` (${m.year})` : ""}` : d.loaded ? (d.label || "(no label)") : "Empty";
+  const name = !d.loaded ? "Empty" : (m ? `${m.title}${m.kind === "tv" && m.season ? ` · Season ${m.season}` : m.year ? ` (${m.year})` : ""}` : d.label || "(no label)") + (discNumberText(d) ? ` · ${discNumberText(d)}` : '');
   const art = !d.loaded ? `<svg width="72" height="72" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="30" fill="none" stroke="var(--line2)" stroke-width="2" stroke-dasharray="4 6"/><circle cx="36" cy="36" r="8" fill="none" stroke="var(--line2)" stroke-width="2"/></svg>`
     : m ? poster(m.kind, m.tmdb_id, m.kind === "tv" ? m.season : null, m.title).replace('</div>', busy ? `<span class="ring">${ring(pc, 40, 5, "var(--accent)")}</span></div>` : '</div>')
     : `<svg width="72" height="72" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="30" fill="var(--card2)"/>${busy ? `<circle cx="36" cy="36" r="30" fill="none" stroke="var(--accent)" stroke-width="6" stroke-linecap="round" stroke-dasharray="${(188.5 * pc / 100).toFixed(1)} 188.5" transform="rotate(-90 36 36)"/>` : ""}<circle cx="36" cy="36" r="8" fill="var(--bg)" stroke="var(--line2)" stroke-width="2"/></svg>`;
@@ -1681,6 +1713,7 @@ function driveCard(d){
       <div style="display:grid;gap:3px;min-width:0">
         <span class="dev">DRIVE ${esc(d.device)}</span>
         <span class="lab">${esc(name)}</span>
+        ${d.loaded && discNumberSource(d) ? `<span class="help">${esc(discNumberSource(d))}</span>` : ''}
         ${m && d.loaded ? `<span style="color:var(--muted);font-size:12px">disc: ${esc(d.label)}${m.how ? ` · recognised from ${esc(m.how)}` : ""}</span>` : ""}
         <span class="st ${fil ? "live" : bad ? "err" : live ? "live" : ready ? "ready" : d.filed || d.state === "done" && d.rip_label === d.label ? "ok" : ""}">${esc(st)}</span>
       </div>
@@ -1714,7 +1747,8 @@ function queueCards(){
     return `<button class="qcard" data-open="${i}">
       ${p.kind === "music" ? poster("music", "", null, t, "", p.release) : poster(p.kind, p.tmdb_id, p.kind === "tv" ? p.season : null, t)}
       <span style="flex:1;display:grid;gap:4px;min-width:0">
-        <b style="font-size:15px">${esc(t)}${p.kind === "tv" && p.season ? ` · Season ${p.season}` : p.year ? ` (${esc(p.year)})` : ""}</b>
+        <b style="font-size:15px">${esc(t)}${p.kind === "tv" && p.season ? ` · Season ${p.season}` : p.year ? ` (${esc(p.year)})` : ""}${discNumberText(p) ? ` · ${esc(discNumberText(p))}` : ''}</b>
+        ${discNumberSource(p) ? `<span class="help">${esc(discNumberSource(p))}</span>` : ''}
         <span style="color:var(--muted)">${what}</span>
         <span class="row">${p.job && p.job.state === "running" ? `<span class="chip">Filing ${p.job.total_bytes ? Math.round(100 * p.job.done_bytes / p.job.total_bytes) : 0}%</span>` : confChip(p)}${auto ? `<span class="chip">files itself ${p.auto.at * 1000 <= Date.now() ? "in a moment" : "at " + new Date(p.auto.at * 1000).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})}</span>` : ""}</span>
       </span>
@@ -2091,9 +2125,9 @@ async function loadReport(start){
     const sec = (title, rows) => `<section class="card"><div class="card-head"><span class="title">${title}</span></div><div class="tablewrap"><table>${rows || `<tr><td style="color:var(--muted)">Nothing found.</td></tr>`}</table></div></section>`;
     const rng = a => { const out = []; let i = 0; while (i < a.length){ let j = i; while (j+1 < a.length && a[j+1] === a[j]+1) j++; out.push(i === j ? `e${pad(a[i])}` : `e${pad(a[i])}–e${pad(a[j])}`); i = j+1; } return out.join(", "); };
     const tv = r.tv.map(sh => sh.seasons.map(se => `<tr><td>${esc(sh.title)}${sh.year ? ` (${esc(sh.year)})` : ""}</td><td>${se.season === 0 ? "Specials" : "Season " + se.season}</td>
-        <td>${se.missing === null ? `<span class="err">whole season missing</span> (${se.total} episodes on TMDB)` : se.missing && se.missing.length ? `<span class="err">missing ${esc(rng(se.missing))}</span>` : ""}
+        <td>${se.missing === null ? `<span class="err">whole season missing</span> (${se.total} aired episodes on TMDB)` : se.missing && se.missing.length ? `<span class="err">missing ${esc(rng(se.missing))}</span>` : ""}
         ${se.multi.length ? `<div style="color:var(--muted)">in more than one format: ${esc(rng(se.multi))}</div>` : ""}</td>
-        <td style="color:var(--muted)">${se.have}${se.total ? " of " + se.total : ""} · ${esc(sh.formats.join(", "))}</td></tr>`).join("")).join("");
+        <td style="color:var(--muted)">${se.have}${se.total ? " of " + se.total : ""} · ${esc(sh.formats.join(", "))}</td></tr>`).join("") + (sh.notes || []).map(note => `<tr><td>${esc(sh.title)}${sh.year ? ` (${esc(sh.year)})` : ""}</td><td colspan="3" class="warn">${esc(note)}</td></tr>`).join("")).join("");
     const dup = r.dup_movies.map(m => `<tr><td>${esc(m.title)}${m.year ? ` (${esc(m.year)})` : ""}</td><td style="color:var(--muted)">${esc(m.formats.join(", "))}</td></tr>`).join("");
     const px = r.plex || {};
     const pr = px.off ? `<tr><td style="color:var(--muted)">Add your Plex address and token in Settings to include this.</td></tr>` : px.error ? `<tr><td class="err">${esc(px.error)}</td></tr>` :

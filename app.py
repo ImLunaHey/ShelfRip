@@ -260,7 +260,8 @@ def identify_disc(dev: str, label: str, cfg: dict) -> dict | None:
                                and str(t.get("season")).isdigit() and str(t.get("episode")).isdigit()]
                         return {"kind": kind, "title": item.get("title"), "year": str(item.get("year") or ""),
                                 "tmdb_id": str((item.get("externalids") or {}).get("tmdb") or ""),
-                                "episodes": eps, "how": "TheDiscDB"}
+                                "episodes": eps, "how": "TheDiscDB",
+                                **identify.database_disc_number(d.get("name") or "")}
         except Exception:
             pass
     prev = discdb.learned(label)
@@ -270,7 +271,7 @@ def identify_disc(dev: str, label: str, cfg: dict) -> dict | None:
     return None
 
 
-def label_guess(label: str, tmdb) -> dict | None:
+def label_guess(label: str, tmdb, titles: list[dict] | None = None) -> dict | None:
     """Best TMDB guess from a disc label alone, just for the drive card's box art before the rip
     ('GAME_OF_THRONES_S2_D1' -> Game of Thrones, season 2). Never used to skip or name anything."""
     if not tmdb or not label:
@@ -283,7 +284,8 @@ def label_guess(label: str, tmdb) -> dict | None:
         query = query[:m.start()].strip()
     if len(query) < 3:
         return None
-    order = ("tv", "movie") if info.get("season") or info.get("episodes") else ("movie", "tv")
+    evidence = identify.episode_evidence(titles or [])
+    order = ("tv", "movie") if info.get("season") or info.get("episodes") or evidence else ("movie", "tv")
     for kind in order:
         found = tmdb.search(kind, query)[:5]
         dated = lambda r: (r.get("release_date") if kind == "movie" else r.get("first_air_date")) or ""
@@ -295,7 +297,8 @@ def label_guess(label: str, tmdb) -> dict | None:
             return {"kind": kind, "title": title, "tmdb_id": str(r["id"]),
                     "year": identify.year_of(r.get("release_date") if kind == "movie" else r.get("first_air_date")),
                     "season": (info.get("season") or 1) if kind == "tv" else None,
-                    "how": "its disc label (a guess until it's named)"}
+                    "provisional": True,
+                    "how": (evidence + " (a guess until reviewed)") if evidence else "its disc label (a guess until it's named)"}
     return None
 
 
@@ -361,6 +364,7 @@ class Ripper:
         self._told_folder = ""
         self._locks_checked = False
         self.beat = time.time()
+        rip_all.ON_TITLES.append(self.refine_guess)
         rip_all.ON_EJECT.append(self.after_eject)
         rip_all.ON_DONE.append(self.after_rip)
         rip_all.ON_LOW_SPACE.append(lambda why: notify("Rip folder is full", why))
@@ -553,7 +557,8 @@ class Ripper:
             eps = ident.get("episodes") or []
             self.match[d["device"]] = {"label": d["disc_label"], "kind": ident["kind"], "title": ident.get("title") or "",
                                        "year": ident.get("year") or "", "tmdb_id": ident.get("tmdb_id") or "",
-                                       "season": eps[0][0] if eps else None, "how": ident.get("how") or ""}
+                                       "season": eps[0][0] if eps else None, "how": ident.get("how") or "",
+                                       **identify.disc_number_info(ident, d["disc_label"])}
         else:  # box art only: a TMDB guess from the label, so the card isn't a blank circle while it rips
             try:
                 guess = label_guess(d["disc_label"], review.TMDB)
@@ -562,6 +567,20 @@ class Ripper:
             if guess:
                 self.match[d["device"]] = {"label": d["disc_label"], **guess}
         return ident or {}  # {} = looked, not recognised (in_plex_already won't look again)
+
+    def refine_guess(self, device: str, label: str, titles: list[dict]) -> None:
+        """Reconsider label-only box art when the scan supplies episode evidence."""
+        old = self.match.get(device)
+        if old and old.get("label") == label and not old.get("provisional"):
+            return  # an identified disc takes precedence over a runtime guess
+        if not identify.episode_evidence(titles):
+            return
+        try:
+            guess = label_guess(label, review.TMDB, titles)
+            if guess:
+                self.match[device] = {"label": label, **guess}
+        except Exception as exc:
+            rip_all.log(f"{device}: couldn't refine the disc-label guess ({exc})")
 
     def after_rip(self, disc: dict, out_dir) -> None:
         """Name the new rip straight away so it's waiting on the Review tab."""
@@ -619,6 +638,11 @@ class Ripper:
                               "season": p.get("season"), "folder": p["folder"], "how": "named for review"}
             elif m and m.get("label") == d["label"]:
                 d["match"] = m
+            if d["loaded"]:
+                d.update(identify.disc_number_info(p or d.get("match") or {}, d["label"]))
+                if p and d.get("match"):
+                    self.match[d["device"]] = {**d["match"], "label": d["label"],
+                                               **identify.disc_number_info(p)}
             fs = review.filing_status(p) if p else None
             if fs:
                 d["filing"] = fs
@@ -1080,6 +1104,68 @@ def setup_check() -> list[dict]:
 REPORT: dict = {"state": "none"}
 
 
+def report_expected_episodes(tmdb, tid: str, today=None) -> tuple[dict, list[str]]:
+    """Known aired episode numbers, with explicit limitations instead of silent failures."""
+    import datetime as dt
+    today = today or dt.date.today()
+    if not tid:
+        return {}, ["No confirmed TMDB ID in the folder name or tvshow.nfo. Only gaps between local episodes could be checked; entire missing seasons could not be checked."]
+    if not tmdb:
+        return {}, ["TMDB is unavailable. Entire missing seasons could not be checked."]
+    try:
+        seasons = tmdb.tv(int(tid)).get("seasons")
+        if not isinstance(seasons, list) or not seasons:
+            raise ValueError("No season metadata")
+    except Exception:
+        return {}, ["Could not load the show's seasons from TMDB. Entire missing seasons could not be checked; try rebuilding the report."]
+    expected, notes = {}, []
+    for season in seasons:
+        sn = season.get("season_number")
+        if not isinstance(sn, int) or sn <= 0:
+            continue  # Specials do not count towards completeness.
+        try:
+            episodes = tmdb.season(int(tid), sn).get("episodes")
+            if not isinstance(episodes, list) or not episodes:
+                raise ValueError("No episode metadata")
+            aired, unknown = set(), False
+            for ep in episodes:
+                number = ep.get("episode_number")
+                if not isinstance(number, int) or number <= 0:
+                    unknown = True
+                    continue
+                try:
+                    date = dt.date.fromisoformat(ep.get("air_date") or "")
+                except (TypeError, ValueError):
+                    unknown = True
+                    continue
+                if date <= today:
+                    aired.add(number)
+            expected[sn] = aired
+            if unknown:
+                notes.append(f"Season {sn}: episodes with unknown air dates or numbers were excluded; completeness could not be fully checked.")
+        except Exception:
+            notes.append(f"Season {sn}: episode metadata could not be loaded. Only gaps between local episodes could be checked; try rebuilding the report.")
+    return expected, notes
+
+
+def report_season_rows(have_by_season: dict, expected: dict) -> list[dict]:
+    rows = []
+    for sn in sorted(set(have_by_season) | set(expected)):
+        have = have_by_season.get(sn, {})
+        nums = sorted(have)
+        total = len(expected[sn]) if sn in expected else None
+        missing = (sorted(expected[sn] - set(have)) if sn in expected else
+                   [n for n in range(nums[0], nums[-1] + 1) if n not in have] if nums else [])
+        if total and not nums:
+            missing = None  # All known aired episodes of this season are absent.
+        if sn == 0:
+            missing = []
+        multi = sorted(n for n, formats in have.items() if len(formats) > 1)
+        if missing or missing is None or multi:
+            rows.append({"season":sn, "have":len(nums), "total":total, "missing":missing, "multi":multi})
+    return rows
+
+
 def report_media_server(cfg: dict) -> dict:
     """Only query an integration that belongs to the selected media server."""
     if naming.server(cfg) != "plex":
@@ -1111,8 +1197,9 @@ def build_report() -> None:
         # --- shows: episodes per season, across format folders
         shows: dict[str, dict] = {}
         for sh in lib["shows"]:
-            key = f"tmdb-{sh['id']}" if sh["id_src"] == "tmdb" else sh["norm"]
-            e = shows.setdefault(key, {"title": sh["title"], "year": sh["year"], "id": sh["id"] if sh["id_src"] == "tmdb" else "",
+            tid = str(sh["id"]) if sh["id_src"] == "tmdb" else identify.nfo_tmdb_id(sh["folder"] / "tvshow.nfo")
+            key = f"tmdb-{tid}" if tid else f"{sh['norm']}|{sh['year']}"
+            e = shows.setdefault(key, {"title": sh["title"], "year": sh["year"], "id": tid,
                                        "eps": {}, "formats": set()})
             e["formats"].add(sh["format_folder"])
             try:
@@ -1130,33 +1217,11 @@ def build_report() -> None:
         tv_rows = []
         for n, e in enumerate(sorted(shows.values(), key=lambda x: x["title"].lower()), 1):
             REPORT["step"] = f"Checking episode counts on TMDB ({n} of {len(shows)})"
-            counts = {}
-            if review.TMDB and e["id"]:
-                try:
-                    for se in review.TMDB.tv(int(e["id"])).get("seasons") or []:
-                        counts[se["season_number"]] = se.get("episode_count") or 0
-                except Exception:
-                    pass
-            seasons = []
-            for s_ in sorted(set(e["eps"]) | {k for k in counts if k > 0}):
-                have = e["eps"].get(s_, {})
-                nums = sorted(have)
-                missing = [x for x in range(nums[0], nums[-1] + 1) if x not in have] if nums else []
-                total = counts.get(s_)
-                if total and nums and nums[0] == 1 and nums[-1] < total:   # numbered 1..N in TMDB
-                    missing += list(range(nums[-1] + 1, total + 1))
-                elif total and not nums:
-                    missing = None   # whole season missing
-                if s_ == 0:
-                    missing = []  # specials are rarely all on disc; don't list gaps
-                multi = sorted(x for x, f in have.items() if len(f) > 1)
-                if s_ == 0 and not nums:
-                    continue
-                if missing or missing is None or multi:
-                    seasons.append({"season": s_, "have": len(nums), "total": total, "missing": missing, "multi": multi})
-            if seasons or len(e["formats"]) > 1:
+            expected, notes = report_expected_episodes(review.TMDB, e["id"])
+            seasons = report_season_rows(e["eps"], expected)
+            if seasons or notes or len(e["formats"]) > 1:
                 tv_rows.append({"title": e["title"], "year": e["year"], "formats": sorted(e["formats"], key=rank, reverse=True),
-                                "seasons": seasons})
+                                "seasons": seasons, "notes": notes})
         REPORT["step"] = "Checking the media-server integration"
         audit = report_media_server(cfg)
         REPORT.update(state="done", built=time.strftime("%Y-%m-%d %H:%M"), dup_movies=dup_movies, tv=tv_rows,
