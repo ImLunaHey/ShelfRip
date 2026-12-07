@@ -59,8 +59,7 @@ The `app_*` services do not import `app` or `review`. The application supplies c
 library lookups and desktop callbacks where needed. Progress caches and library-report state
 belong to service instances created by `app.py`; HTTP handlers use those same instances.
 Settings writes remain inside the application's configuration lock, followed by reloading
-Review and waking the ripper. Small forwarding functions in `app.py` retain existing callers
-while orchestration and HTTP routing are still there.
+Review and waking the ripper.
 
 When adding a runtime module, include it in both `build_installer.py` and `build_linux.py`.
 The service tests build and import an isolated Linux archive to catch missing bundled modules.

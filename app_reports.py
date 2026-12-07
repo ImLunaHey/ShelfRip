@@ -32,7 +32,7 @@ class LibraryReport:
         try:
             lib = library(refresh=True)
             rank = lambda f: identify.quality_rank(f, cfg)
-            # --- movies in more than one format
+
             movies: dict[str, list[dict]] = {}
             for m in lib["movies"]:
                 key = f"tmdb-{m['id']}" if m["id_src"] == "tmdb" else f"{m['norm']}|{m['year']}"
@@ -40,7 +40,7 @@ class LibraryReport:
             dup_movies = [{"title": v[0]["title"], "year": v[0]["year"],
                            "formats": sorted({x["format_folder"] for x in v}, key=rank, reverse=True)}
                           for v in movies.values() if len({x["format_folder"] for x in v}) > 1]
-            # --- shows: episodes per season, across format folders
+
             shows: dict[str, dict] = {}
             for sh in lib["shows"]:
                 key = f"tmdb-{sh['id']}" if sh["id_src"] == "tmdb" else sh["norm"]

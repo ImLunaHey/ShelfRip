@@ -49,28 +49,19 @@ import app_progress
 import app_reports
 import app_settings
 import app_setup
-# Keep existing helper imports available to callers during the staged split.
 from app_discs import disc_kind, identify_disc, label_guess
 from app_reports import report_media_server
 from app_setup import rip_folder_in_library
 from app_settings import JOB_DEFAULTS, SECRETS, SETTINGS, CHOICES
 
 
-# --------------------------------------------------------------------------- alerts
-
-
 def notify(title: str, text: str) -> None:
     app_notifications.notify(title, text, _read_config(), tray=lambda: TRAY)
-
-
-# --------------------------------------------------------------------------- before ripping
 
 
 def in_plex_already(dev: str, label: str, cfg: dict, ident: dict | None = None) -> str:
     return app_discs.in_plex_already(dev, label, cfg, ident, library=review.library)
 
-
-# --------------------------------------------------------------------------- ripping
 
 class Ripper:
     """Watches the drives and runs rips (the same code as rip_all.py --watch)."""
@@ -656,8 +647,6 @@ def setup_check() -> list[dict]:
     return app_setup.setup_check({**rip_all.DEFAULT_CONFIG, **identify.DEFAULTS, **_read_config()})
 
 
-# --------------------------------------------------------------------------- library report
-
 LIBRARY_REPORT = app_reports.LibraryReport()
 REPORT = LIBRARY_REPORT.state
 
@@ -665,8 +654,6 @@ REPORT = LIBRARY_REPORT.state
 def build_report() -> None:
     LIBRARY_REPORT.build(library=review.library, cfg=review.CFG, tmdb=review.TMDB)
 
-
-# --------------------------------------------------------------------------- updates
 
 UPDATE: dict = {"app": paths.APP_NAME, "current": paths.APP_VERSION}
 BOOT = f"{os.getpid()}-{time.time_ns()}"  # exec restarts retain the PID; every boot still needs a new ID
@@ -812,8 +799,6 @@ def check_update() -> None:
         pass
 
 
-# --------------------------------------------------------------------------- settings
-
 def _read_config(strict: bool = False) -> dict:
     return app_settings.read_config(strict)
 
@@ -901,8 +886,6 @@ def _clean_libraries(v, main: str) -> list[dict]:
 def _save_settings(values: dict) -> None:
     app_settings.save_values(values)
 
-
-# --------------------------------------------------------------------------- web
 
 class Handler(review.Handler):
     def do_GET(self):

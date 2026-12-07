@@ -1,4 +1,4 @@
-"""Service isolation and packaged imports after splitting the application entry point."""
+"""Service isolation and packaged application imports."""
 import json
 import os
 from pathlib import Path
