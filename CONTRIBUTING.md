@@ -13,6 +13,8 @@ Thanks for wanting to help. You don't need to write code to make Shelfrip better
 - **Send feedback.** The **Feedback** button at the top of the Shelfrip window needs no account.
 - **Add your discs to [TheDiscDB](https://thediscdb.com/).** Shelfrip uses it to name extras, so
   every disc added there helps every Shelfrip user too.
+- **Hang out on the [Discord](https://discord.gg/NZYd8VJkgP).** Answer someone's setup question, or share results when a
+  test build goes out in #testing.
 - **Tell someone.** A post in your Plex, Jellyfin or disc-collecting community helps more than you'd think.
 
 ## Writing code
@@ -55,3 +57,30 @@ Before a pull request:
 4. If you change how something is named, say which discs you tried it on.
 
 By contributing, you agree your work is released under the [MIT License](LICENSE.txt).
+
+## Commit and pull request titles
+
+Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for commits and PR titles:
+
+- `feat: add brrr notifications`
+- `fix(linux): handle an unavailable optical drive`
+- `docs: explain library configuration`
+- `feat(api)!: remove the old notification endpoint`
+
+Supported types are `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`,
+`ci`, `chore` and `revert`. A scope is optional; use letters, digits, dots, underscores,
+slashes or hyphens, such as `linux` or `ui/review`. Write a short description after `: `.
+
+The **Conventional PR title** check runs when a PR is opened, edited, updated or reopened.
+PRs are intended to be squash merged, with the **Pull request title and description**
+option, so each PR produces one Conventional Commit in the release history. Before
+merging, check that the final squash title still matches the validated PR title.
+
+For breaking changes, use `!` in the title and describe the change and migration in a
+`BREAKING CHANGE: ...` paragraph in the PR description. Keep that paragraph in the squash
+commit body. `feat` produces a minor release, `fix` and `perf` produce a patch release,
+and breaking changes produce a major release. Documentation and maintenance changes
+normally wait for the next releasable change.
+
+See [release maintenance](docs/releases.md) for the required repository settings and
+release-please setup. Existing commit history does not need rewriting.
