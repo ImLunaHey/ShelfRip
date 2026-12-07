@@ -12,16 +12,21 @@ jobs:
   release:
     if: github.repository == 'Shelfrip/ShelfRip' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: release
     steps:
-      - name: Require the release automation token
+      - name: Check for the release automation token
+        id: token
         env:
           RELEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
         run: |
           if [ -z "$RELEASE_TOKEN" ]; then
-            echo '::error::Configure RELEASE_PLEASE_TOKEN as described in docs/releases.md before enabling releases.'
-            exit 1
+            echo '::notice::Release automation skipped: configure RELEASE_PLEASE_TOKEN in the release environment as described in docs/releases.md.'
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'configured=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: googleapis/release-please-action@8b8fd2cc23b2e18957157a9d923d75aa0c6f6ad5 # v4.4.1
+        if: steps.token.outputs.configured == 'true'
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           config-file: release-please-config.json

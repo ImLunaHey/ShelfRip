@@ -25,18 +25,30 @@ Check the final squash message before merging; GitHub still lets the merger edit
 Working commits should follow the convention too, but the title check validates the
 single subject that will enter `main`, not every intermediate commit.
 
-Create an Actions secret named **RELEASE_PLEASE_TOKEN** with a fine-grained personal
+In **Settings → Environments**, create an environment named **release** with no required
+reviewers. Under **Deployment branches and tags**, select **Selected branches and tags**
+and add only the branch **main** (not a tag rule). The workflow references this environment;
+its settings must be configured separately. Release PRs go through normal PR review and
+merge approval; environment approval would also gate routine release-PR updates on every push.
+
+Create an environment secret named **RELEASE_PLEASE_TOKEN** inside **release**, removing
+any repository-level copy. Use a fine-grained personal
 access token restricted to this repository, granting **Contents**, **Pull requests** and
 **Issues** read/write permissions. Use an account allowed to create release branches,
 PRs, labels, tags and releases; it does not need to bypass review for merging. Follow
 organization approval requirements and rotate the token before it expires. If repository
 policy requires it, enable **Allow GitHub Actions to create and approve pull requests**.
 
-The release workflow deliberately requires this token rather than falling back to
+If the token is missing, the workflow reports a notice and skips the release-please step
+successfully, so pushes do not fail while release automation is unconfigured. The token
+check runs inside the environment because environment secrets are only available there.
+The workflow deliberately avoids falling back to
 `GITHUB_TOKEN`: events created with the default token do not start subsequent CI and
 release workflows. See the [release-please credential documentation](https://github.com/googleapis/release-please-action#github-credentials).
 No token is used in PR validation or package build jobs. Release automation runs only
 on `main` in `Shelfrip/ShelfRip`; manual dispatch uses the same restriction.
+Other jobs on `main` that reference the environment can also access its secrets; the
+environment restriction is not specific to this workflow.
 
 ## Versions and publishing
 
