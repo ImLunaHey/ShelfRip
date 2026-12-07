@@ -778,7 +778,9 @@ function render(){
   discs.forEach((p, i) => wire(p, i));
 }
 
+let ENABLED_PROVIDERS = {};
 function anidbPanel(p){
+  if (!ENABLED_PROVIDERS.anidb) return "";
   return `<details class="anidb-panel" style="margin:12px 0"><summary>Choose an AniDB anime entry</summary>
     <p class="help">Enable AniDB and configure your registered client in Settings → Names and lookups. Assign the disc's files explicitly; no TMDB season mapping is assumed.</p>
     <div class="row" style="flex-wrap:wrap;gap:8px"><label>Title, alias or AniDB ID <input class="anidb-query" value="${esc(p.title)}"></label><button type="button" class="anidb-search">Search AniDB</button></div>
@@ -839,6 +841,7 @@ function wireAnidb(el, p, apply){
 }
 
 function tvdbPanel(p){
+  if (!ENABLED_PROVIDERS.tvdb) return "";
   return `<details class="tvdb-panel" style="margin:12px 0"><summary>Choose a TheTVDB series and episode order</summary>
     <p class="help">Enable TheTVDB in Settings → Names and lookups with your API key and any required subscriber PIN.</p>
     <label>Title or TheTVDB ID <input class="tvdb-query" value="${esc(p.title)}"></label> <button type="button" class="tvdb-search">Search TheTVDB</button>
@@ -907,11 +910,12 @@ function wireTvdb(el,p,apply){
 }
 
 function providerPanel(p){
+  if (!Object.values(ENABLED_PROVIDERS).some(Boolean)) return p.provider_notice ? `<div class="warn">${esc(p.provider_notice)}</div>` : "";
   const profile=p.metadata_profile || p.provider_preference?.profile || (p.kind==='movie'?'movie':'tv');
   return `${p.provider_notice?`<div class="warn">${esc(p.provider_notice)}</div>`:''}<details class="provider-panel" style="margin:12px 0"><summary>Provider priority and saved choices</summary>
     <p class="help">Search in your configured priority order. Results from different providers are separate matches; switching does not imply equivalent episode numbering.</p>
     <div class="row" style="flex-wrap:wrap;gap:8px"><label>Profile <select class="provider-profile">${[['tv','TV'],['anime','Anime'],['movie','Movies']].map(([v,n])=>`<option value="${v}" ${v===profile?'selected':''}>${n}</option>`).join('')}</select></label>
-    <label>Search <input class="provider-query" value="${esc(p.search_query || p.title)}"></label><label>Provider <select class="provider-select"><option value="auto">Use priority</option><option value="tmdb">TMDB</option><option value="tvdb">TheTVDB</option><option value="anidb">AniDB</option></select></label><button type="button" class="provider-search">Search providers</button></div>
+    <label>Search <input class="provider-query" value="${esc(p.search_query || p.title)}"></label><label>Provider <select class="provider-select"><option value="auto">Use priority</option>${[["tmdb","TMDB"],["tvdb","TheTVDB"],["anidb","AniDB"]].filter(([id])=>ENABLED_PROVIDERS[id]).map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></label><button type="button" class="provider-search">Search providers</button></div>
     <div class="provider-status" role="status"></div><div class="provider-results"></div><div class="provider-preview"></div>
     <div class="provider-choice"></div><button type="button" class="provider-remember">Remember the saved match for this disc set</button>
     <p class="help">Remembering uses the match saved on this disc. Save or apply your selection first. The displayed label family identifies future discs; no season or episode assignments are copied.</p></details>`;
@@ -930,6 +934,7 @@ function wireProviders(el,p,apply){
   let epoch=0;
   const invalidate=()=>{epoch++;preview.innerHTML='';};
   const openChoice=async(row)=>{
+    if (!ENABLED_PROVIDERS[row.provider]) throw new Error("Enable this provider in Settings before loading its saved choice.");
     invalidate();const turn=epoch;
     p.metadata_profile=$('.provider-profile',panel).value;
     if(row.provider==='tmdb'){
@@ -944,6 +949,7 @@ function wireProviders(el,p,apply){
       return;
     }
     const target=$('.'+row.provider+'-panel',el);
+    if (!target) throw new Error("Reload Review to use this provider.");
     target.open=true;
     $('.'+row.provider+'-query',target).value=row.id;
     await $('.'+row.provider+'-search',target).onclick();
@@ -1460,6 +1466,8 @@ function poll(){
 
 async function load(keepEdits){
   const j = await api("/api/discs");
+  const providersChanged = JSON.stringify(ENABLED_PROVIDERS) !== JSON.stringify(j.enabled_providers || {});
+  ENABLED_PROVIDERS = j.enabled_providers || {};
   LIB = j.library; LIBS = j.libraries || []; LIB_RIPPED = j.ripped; SERVER = j.server || "plex"; SERVER_NAME = j.server_name || "Plex"; EXTRAS_SUFFIX = !!j.extras_suffix; EP_UPPER = !!j.episodes_upper; PROVIDER_IDS = j.provider_ids_in_names !== false; HB = j.handbrake || null;
   $("#sub").textContent = `${j.discs.length} disc${j.discs.length === 1 ? "" : "s"} waiting` + (j.tmdb ? "" : " · no TMDB key"); $("#sub").title = `Library: ${LIB}`;
   if (keepEdits){ // only refresh job status, keep unsaved edits
@@ -1468,7 +1476,7 @@ async function load(keepEdits){
     const byFolder = Object.fromEntries(j.discs.map(d => [d.folder, d]));
     discs.forEach((d, i) => {
       const job = byFolder[d.folder] ? byFolder[d.folder].job : ((j.jobs||{})[d.folder] || {state:"done", current:"Filed"});
-      if (JSON.stringify(job || null) === JSON.stringify(d.job || null)) return;
+      if (!providersChanged && JSON.stringify(job || null) === JSON.stringify(d.job || null)) return;
       if (job && job.state === "done" && job.current !== "Discarded" && !(d.job && d.job.state === "done")) d._justFiled = true;
       d.job = job; redraw(i);
     });
@@ -2393,7 +2401,7 @@ const SET_GROUPS = [
     ["forced_subtitles", "Show forced subtitles automatically", "The lines shown when characters speak another language."],
   ]},
   {id:"names", name:"Names and lookups", icon:"M4 6h16M4 12h10M4 18h7", intro:"Where movie, episode and extras names come from.", items:[
-    ["tmdb_enabled", "Enable TMDB lookups", "Turn off TMDB identification and lookups, including metadata used by TMDB-dependent features."],
+    ["tmdb_enabled", "Enable TMDB lookups", "Leave enabled for normal naming. Turning this off disables TMDB identification, artwork and episode metadata.", {adv:1}],
     ["provider_priority_tv", "TV search priority", "Comma-separated provider names, first choice first: tmdb, tvdb, anidb. Disabled providers are skipped; fallback attempts appear in Review."],
     ["provider_priority_anime", "Anime search priority", "Choose the Anime profile in Review. A remembered disc-set choice also remembers this profile for future discs."],
     ["provider_priority_movie", "Movie search priority", "Use tmdb and/or anidb. TheTVDB movie matching is not supported. An empty list disables automatic provider search for this profile."],
@@ -2659,6 +2667,7 @@ async function saveOne(i){
     if (m2){ m2.textContent = "✓ Saved"; m2.className = "saved on"; setTimeout(() => m2 && (m2.className = "saved"), 1800); }
     if (k === "movies_folder" || k === "tv_folder" || k === "music_library_root" || k === "plex_library_root") renderSettings();  // shows the folder as saved, and what empty finds
     if (["output_root","plex_library_root","media_server","provider_ids_in_names","format_folders","movies_folder","tv_folder","multiple_libraries"].includes(k)) load(false);
+    if (k.endsWith("_enabled")) load(true);
     if (k === "job_total_discs") loadProgress(false);
     if (k === "sounds"){ SOUND = v; if (v) chime("file"); }
     if (k === "share_discs") SHARING = v;

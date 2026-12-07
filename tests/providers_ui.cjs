@@ -5,12 +5,20 @@ const panel=node(),status=node(),results=node(),preview=node(),choice=node(),pro
 const picked={dataset:{providerResult:'0'}};results.querySelectorAll=()=>[picked];
 const elements={'.provider-panel':panel,'.provider-status':status,'.provider-results':results,'.provider-preview':preview,'.provider-choice':choice,
  '.provider-profile':profile,'.provider-query':query,'.provider-select':provider,'.provider-search':search,'.provider-remember':remember,'.provider-apply':apply,'.provider-use':use,'.provider-forget':forget};
-const ctx={URLSearchParams,Event,$:s=>elements[s],destOf:(p,it)=>it.name};vm.createContext(ctx);
+const ctx={ENABLED_PROVIDERS:{tmdb:true,tvdb:true,anidb:true},URLSearchParams,Event,$:s=>elements[s],destOf:(p,it)=>it.name};vm.createContext(ctx);
 vm.runInContext(html.slice(html.indexOf('const esc ='),html.indexOf('const safe =')),ctx);
 vm.runInContext(html.slice(html.indexOf('function providerPanel('),html.indexOf('function card(')),ctx);
 const p={folder:'DISC',kind:'tv',title:'Naruto',season:1,items:[{source:'a.mkv',name:'Old manual name'}]};
 assert(ctx.providerPanel(p).includes('Use priority'));
 assert(ctx.providerPanel({...p,title:'<show>'}).includes('&lt;show&gt;'));
+ctx.ENABLED_PROVIDERS={tmdb:true};
+assert(ctx.providerPanel(p).includes('value="tmdb"'));
+assert(!ctx.providerPanel(p).includes('value="tvdb"'));
+assert(!ctx.providerPanel(p).includes('value="anidb"'));
+ctx.ENABLED_PROVIDERS={tmdb:false,tvdb:false,anidb:false};
+assert.equal(ctx.providerPanel(p),'');
+assert(ctx.providerPanel({...p,provider_notice:'<Held>'}).includes('&lt;Held&gt;'));
+ctx.ENABLED_PROVIDERS={tmdb:true,tvdb:true,anidb:true};
 (async()=>{
  let saved=null,preference=null,applied=null;
  const rebuilt={...p,title:'New title',tmdb_id:'42',items:[{source:'a.mkv',name:'New s01e01',action:'move'}]};
@@ -31,6 +39,8 @@ assert(ctx.providerPanel({...p,title:'<show>'}).includes('&lt;show&gt;'));
  p.title='Edited';await apply.onclick();assert.equal(saved,null);assert(status.textContent.includes('review changed'));
  p.title='Naruto';await picked.onclick();await apply.onclick();assert.equal(saved.title,'New title');assert.equal(applied,rebuilt);
  await remember.onclick();assert.equal(preference.profile,'anime');assert(choice.innerHTML.includes('Load saved choice'));
+ ctx.ENABLED_PROVIDERS.tmdb=false;await use.onclick();assert(status.textContent.includes('Enable this provider'));
+ ctx.ENABLED_PROVIDERS.tmdb=true;
  await forget.onclick();assert.equal(preference,null);
  console.log('Provider priority UI, TMDB preview/apply, stale edits, remember and forget passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
