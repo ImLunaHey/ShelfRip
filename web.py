@@ -17,6 +17,7 @@ import desktop
 from desktop_lifecycle import Lifecycle
 import health
 import identify
+import library_browser
 import paths
 import progress
 import review
@@ -29,6 +30,7 @@ from settings import JOB_DEFAULTS
 
 @dataclass(frozen=True)
 class WebServices:
+    library: library_browser.Inventory
     lifecycle: Lifecycle
     report: dict
     update: dict
@@ -54,6 +56,15 @@ def make_handler(services: WebServices):
                     return self.send(200, services.settings_view())
                 if u.path == "/api/report":
                     return self.send(200, services.report)
+                if u.path == "/api/library":
+                    query = urllib.parse.parse_qs(u.query)
+                    value = lambda key, default="": query.get(key, [default])[0]
+                    try:
+                        return self.send(200, services.library.view(query=value("q"), kind=value("kind"),
+                            offset=int(value("offset", "0")), item_id=value("id"),
+                            file_offset=int(value("file_offset", "0"))))
+                    except ValueError as exc:
+                        return self.send(400, {"error": str(exc)})
                 if u.path == "/api/supporting":
                     return self.send(200, supporting.snapshot())
                 if u.path == "/api/version":
@@ -121,7 +132,11 @@ def make_handler(services: WebServices):
                     return self.send(200, services.settings_view())
                 except (OSError, ValueError) as exc:
                     return self.send(400, {"error": str(exc)})
+            if u.path == "/api/library":
+                services.library.start({**identify.DEFAULTS, **services.read_config()})
+                return self.send(200, services.library.view())
             if u.path == "/api/report":
+                services.library.start({**identify.DEFAULTS, **services.read_config()})
                 if services.report.get("state") != "running":
                     threading.Thread(target=services.build_report, daemon=True).start()
                     services.report.update(state="running", step="Starting")

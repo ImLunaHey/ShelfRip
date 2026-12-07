@@ -31,7 +31,7 @@ HERE = Path(__file__).resolve().parent   # where the sources are read from (see 
 OUT = HERE / "installer"
 NAME = "Shelfrip"
 MODULES = ["app", "web", "desktop_lifecycle", "updates", "diagnostics", "disc_lookup", "notifications", "rip_progress", "library_reports", "ripper", "settings", "setup_checks",
-           "review", "identify", "rip_all", "split", "music", "plex", "extras", "discdb",
+           "review", "identify", "library_browser", "rip_all", "split", "music", "plex", "extras", "discdb",
            "catalog", "crosscheck", "naming", "paths", "community", "desktop", "progress", "health", "tidy", "dupes", "trouble", "importer", "ripfiles",
            "subcheck", "epmatch", "refsubs", "handbrake", "processes", "background", "supporting",
            "linux_support", "linux_tray", "linux_keyring", "linux_window", "linux_install", "linux_update"]

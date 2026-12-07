@@ -20,6 +20,7 @@ import rip_all
 
 import notifications
 import rip_progress
+import library_browser
 import library_reports
 import settings
 import setup_checks
@@ -65,6 +66,7 @@ def setup_check() -> list[dict]:
 
 LIBRARY_REPORT = library_reports.LibraryReport()
 REPORT = LIBRARY_REPORT.state
+LIBRARY = library_browser.Inventory()
 
 
 def build_report() -> None:
@@ -119,7 +121,7 @@ def save_settings(values: dict) -> None:
 
 
 Handler = web.make_handler(web.WebServices(
-    lifecycle=RUNTIME, report=REPORT, update=UPDATE, boot=BOOT,
+    library=LIBRARY, lifecycle=RUNTIME, report=REPORT, update=UPDATE, boot=BOOT,
     read_config=lambda: _read_config(), settings_view=lambda: settings_view(),
     save_settings=lambda values: save_settings(values), build_report=lambda: build_report(),
     setup_check=lambda: setup_check(), make_problem_report=lambda: make_problem_report(),

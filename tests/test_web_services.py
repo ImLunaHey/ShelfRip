@@ -20,7 +20,7 @@ class WebServices(unittest.TestCase):
         lifecycle = SimpleNamespace(ripper=Mock())
         lifecycle.ripper.state.return_value = {'drives': [label]}
         return web.WebServices(
-            lifecycle=lifecycle, report={}, update={}, boot=label,
+            library=web.library_browser.Inventory(), lifecycle=lifecycle, report={}, update={}, boot=label,
             read_config=Mock(return_value={}), settings_view=Mock(return_value={'label': label}),
             save_settings=Mock(), build_report=Mock(), setup_check=Mock(),
             make_problem_report=Mock(), install_update=Mock(), dismiss_damaged=Mock())
