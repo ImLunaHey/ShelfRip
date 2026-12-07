@@ -10,6 +10,7 @@ from unittest.mock import patch
 import discs
 TMP = discs.setup_env({})
 import app
+import library_reports
 import identify
 import plex
 import review
@@ -89,7 +90,7 @@ class ReportSeasons(unittest.TestCase):
         self.assertNotIn(1,[s['season'] for s in self.report(tmdb)[0]['seasons']])
 
     def test_first_last_and_noncontiguous_expected_episode_numbers(self):
-        rows = app.report_season_rows({1:{2:{'DVD'},4:{'DVD','Blu-Ray'}}},{1:{1,2,4,6}})
+        rows = library_reports.report_season_rows({1:{2:{'DVD'},4:{'DVD','Blu-Ray'}}},{1:{1,2,4,6}})
         self.assertEqual(rows[0]['missing'],[1,6])
         self.assertEqual(rows[0]['multi'],[4])
         self.assertEqual(rows[0]['total'],4)
@@ -113,10 +114,10 @@ class ReportSeasons(unittest.TestCase):
                            {'episode_number':4,'air_date':None},
                            {'episode_number':5,'air_date':'invalid'}],
                         2:[{'episode_number':1,'air_date':'2027-01-01'}]})
-        expected,notes = app.report_expected_episodes(tmdb,'615',TODAY)
+        expected,notes = library_reports.report_expected_episodes(tmdb,'615',TODAY)
         self.assertEqual(expected,{1:{1,2},2:set()})
         self.assertTrue(notes)
-        rows = app.report_season_rows({1:{1:{'DVD'}}},expected)
+        rows = library_reports.report_season_rows({1:{1:{'DVD'}}},expected)
         self.assertEqual([(s['season'],s['missing']) for s in rows],[(1,[2])])
 
     def test_metadata_failure_and_missing_id_have_visible_limitations(self):
@@ -139,7 +140,7 @@ class ReportSeasons(unittest.TestCase):
         original = tmdb.season
         # TMDB.season returns an empty list when its fetch fails.
         with patch.object(tmdb,'season',side_effect=lambda tid,sn: {'episodes':[]} if sn==1 else original(tid,sn)):
-            expected,notes = app.report_expected_episodes(tmdb,'615',TODAY)
+            expected,notes = library_reports.report_expected_episodes(tmdb,'615',TODAY)
         self.assertNotIn(1,expected)
         self.assertEqual(expected[2],{1,2})
         self.assertTrue(any('Season 1' in note for note in notes))

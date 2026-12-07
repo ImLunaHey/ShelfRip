@@ -329,13 +329,14 @@ class ActiveImports(unittest.TestCase):
     def test_imports_require_exit_confirmation_and_block_updates(self):
         import app
         import importer
+        import desktop_lifecycle
         for state in ("running", "naming"):
             for route in ("/api/restart", "/api/quit", "/api/update"):
                 with self.subTest(state=state, route=route), \
-                        patch.object(app, "RIPPER", Mock(busy=set())), \
+                        patch.object(app.RUNTIME, "ripper", Mock(busy=set())), \
                         patch.dict(app.review.JOBS, {}, clear=True), \
                         patch.dict(importer.JOBS, {"source": {"state": state}}, clear=True), \
-                        patch.object(app, "UPDATE", {"installer": "test", "can_install": True}), \
+                        patch.dict(app.UPDATE, {"installer": "test", "can_install": True}, clear=True), \
                         patch.object(app.threading, "Timer") as timer, \
                         patch.object(app.threading, "Thread") as thread:
                     handler = object.__new__(app.Handler)
@@ -350,12 +351,12 @@ class ActiveImports(unittest.TestCase):
                         self.assertEqual(response, {"busy": ["source"]})
                     timer.assert_not_called()
                     thread.assert_not_called()
-                    with patch.object(app, "os", Mock(name="posix")), patch.object(app.rip_all, "log"):
-                        self.assertFalse(app._confirm_exit(True))
-                        self.assertTrue(app._confirm_exit(False))
-        with patch.object(app, "RIPPER", None), patch.dict(app.review.JOBS, {}, clear=True), \
+                    with patch.object(desktop_lifecycle, "os", Mock(name="posix")), patch.object(app.rip_all, "log"):
+                        self.assertFalse(app.RUNTIME._confirm_exit(True))
+                        self.assertTrue(app.RUNTIME._confirm_exit(False))
+        with patch.object(app.RUNTIME, "ripper", None), patch.dict(app.review.JOBS, {}, clear=True), \
                 patch.dict(importer.JOBS, {"source": {"state": "named"}}, clear=True):
-            self.assertEqual(app.active_jobs(), [])
+            self.assertEqual(app.RUNTIME.active_jobs(), [])
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Linux application smoke test")
@@ -374,9 +375,9 @@ class Application(unittest.TestCase):
         import app
         import importer
         import linux_update
-        with patch.object(app, "RIPPER", None), patch.object(app, "UPDATE", {}), \
+        with patch.object(app.RUNTIME, "ripper", None), patch.dict(app.UPDATE, {}, clear=True), \
                 patch.dict(importer.JOBS, {"source": {"state": "running"}}, clear=True), \
-                patch.object(linux_update, "install") as install, patch.object(app, "restart_app") as restart:
+                patch.object(linux_update, "install") as install, patch.object(app.RUNTIME, "restart_app") as restart:
             app.install_update()
             self.assertEqual(app.UPDATE["step"], "error")
             self.assertIn("Work started", app.UPDATE["error"])
@@ -389,12 +390,12 @@ class Application(unittest.TestCase):
         tray = Mock()
         tray.start.return_value = False  # inspect callbacks without starting a polling thread
         with patch.object(app.desktop, "create_tray", return_value=tray) as create, \
-                patch.object(app, "tray_status", return_value="Ripping"), \
+                patch.object(app.RUNTIME, "tray_status", return_value="Ripping"), \
                 patch.object(app.desktop, "open_window") as opened, \
                 patch.object(app.desktop, "notify") as notify, \
-                patch.object(app, "RIPPER", Mock(busy={"/dev/sr0"})), \
-                patch.object(app, "TRAY"), patch.object(app, "quit_app") as quit_app:
-            app.start_tray("http://127.0.0.1:8765/", True)
+                patch.object(app.RUNTIME, "ripper", Mock(busy={"/dev/sr0"})), \
+                patch.object(app.RUNTIME, "tray"), patch.object(app.RUNTIME, "quit_app") as quit_app:
+            app.RUNTIME.start_tray("http://127.0.0.1:8765/", True)
             menu = create.call_args.args[2]()
             next(item[1] for item in menu if item and item[0] == "Quit Shelfrip")()
         quit_app.assert_not_called()
@@ -409,7 +410,7 @@ class Application(unittest.TestCase):
             handler.headers = {}
             handler.body = lambda: {}
             handler.send = Mock()
-            with patch.object(app, "RIPPER", Mock(busy={"/dev/sr0"})), \
+            with patch.object(app.RUNTIME, "ripper", Mock(busy={"/dev/sr0"})), \
                     patch.object(app.threading, "Timer") as timer:
                 handler.do_POST()
             handler.send.assert_called_once_with(200, {"busy": ["/dev/sr0"]})

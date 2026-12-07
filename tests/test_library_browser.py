@@ -148,7 +148,7 @@ class LibraryBrowser(unittest.TestCase):
         worker = threading.Thread(target=lambda:server.serve_forever(poll_interval=0.01),daemon=True)
         worker.start()
         try:
-            with patch.object(app,'LIBRARY',inv), patch.object(review,'PORT',server.server_port), patch.object(app,'_read_config',return_value=self.cfg), patch.object(inv,'start') as start:
+            with patch.object(app.LIBRARY,'data',inv.data), patch.object(app.LIBRARY,'state','done'), patch.object(review,'PORT',server.server_port), patch.object(app,'_read_config',return_value=self.cfg), patch.object(app.LIBRARY,'start') as start:
                 def request(method,path,origin=None):
                     conn = http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=5)
                     try:
