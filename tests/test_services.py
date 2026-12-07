@@ -12,8 +12,8 @@ from unittest.mock import Mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import discs
 TMP = discs.setup_env({})
-import app_progress
-import app_reports
+import rip_progress
+import library_reports
 import build_linux
 import rip_all
 
@@ -26,7 +26,8 @@ class AppServices(unittest.TestCase):
 import importlib, sys
 from unittest.mock import patch
 with patch('threading.Thread.start', side_effect=AssertionError('worker started')):
-    for name in ('app_settings', 'app_notifications', 'app_discs', 'app_setup', 'app_progress', 'app_reports', 'app_ripper'):
+    for name in ('settings', 'notifications', 'disc_lookup', 'setup_checks', 'rip_progress',
+                 'library_reports', 'ripper', 'desktop_lifecycle', 'updates', 'diagnostics'):
         importlib.import_module(name)
 assert 'app' not in sys.modules
 assert 'review' not in sys.modules
@@ -41,7 +42,7 @@ assert 'review' not in sys.modules
                 {'action': 'move', 'duration_seconds': 3600}]}))
             (root / rip_all.DAMAGED).write_text(json.dumps([{'label': 'Damaged disc'}]))
             cfg = {'output_root': str(root), 'plex_library_root': str(root)}
-            first, second = app_progress.ProgressService(), app_progress.ProgressService()
+            first, second = rip_progress.ProgressService(), rip_progress.ProgressService()
             result = first.job_stats(cfg, 2, 1)
             self.assertEqual((result['tv'], result['hours'], result['waiting'], result['ripping']), (1, 1, 2, 1))
             self.assertEqual(result['damaged'], [{'label': 'Damaged disc'}])
@@ -50,7 +51,7 @@ assert 'review' not in sys.modules
             self.assertEqual(second.job_stats(cfg, 0, 0)['discs'], 0)
 
     def test_report_uses_supplied_library_and_keeps_snapshot_identity(self):
-        report, other = app_reports.LibraryReport(), app_reports.LibraryReport()
+        report, other = library_reports.LibraryReport(), library_reports.LibraryReport()
         snapshot = report.state
         library = Mock(return_value={'movies': [], 'shows': []})
         report.build(library=library, cfg={'media_server': 'jellyfin'}, tmdb=None)
@@ -76,7 +77,7 @@ assert 'review' not in sys.modules
             env = {**os.environ, 'SHELFRIP_DATA': str(output / 'data')}
             env.pop('PYTHONPATH', None)
             subprocess.run([sys.executable, '-c',
-                            'import app; assert app.REPORT["state"] == "none"; assert app.RIPPER is None'],
+                            'import app; assert app.REPORT["state"] == "none"; assert app.RUNTIME.ripper is None'],
                            cwd=output / 'unpacked' / 'shelfrip', env=env, check=True)
 
 

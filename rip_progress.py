@@ -92,3 +92,13 @@ class ProgressService:
                         "total": total, "titles_done": len(files), "titles": n_titles,
                         "mb_s": round(rate / 1e6, 1) if rate else 0, "eta_s": eta})
         return out
+
+
+def dismiss_damaged(label: str, cfg: dict) -> None:
+    from pathlib import Path
+    p = Path(cfg["output_root"]) / rip_all.DAMAGED
+    try:
+        rows = json.loads(p.read_text(encoding="utf-8"))
+        p.write_text(json.dumps([r for r in rows if r.get("label") != label], indent=2), encoding="utf-8")
+    except Exception:
+        pass

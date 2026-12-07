@@ -34,14 +34,18 @@ A quick map of the code:
 
 | File | What it does |
 |---|---|
-| `app.py` | Application startup, desktop lifecycle and the local HTTP API |
-| `app_ripper.py` | Drive monitoring, rip admission and review coordination |
-| `app_settings.py` | Settings schema, validation and persistence |
-| `app_notifications.py` | Desktop and phone notification delivery |
-| `app_discs.py` | Disc identification before ripping and library ownership checks |
-| `app_progress.py` | Filed totals, free space and active rip progress |
-| `app_setup.py` | Installation and library-folder readiness checks |
-| `app_reports.py` | Library completeness, duplicate formats and media-server reports |
+| `app.py` | Application assembly and startup |
+| `web.py` | HTTP routes, local server and port selection |
+| `desktop_lifecycle.py` | Tray menus, restart and orderly shutdown |
+| `updates.py` | Release checks and update installation |
+| `diagnostics.py` | Redacted support archives |
+| `ripper.py` | Drive monitoring, rip admission and review coordination |
+| `settings.py` | Settings schema, validation and persistence |
+| `notifications.py` | Desktop and phone notification delivery |
+| `disc_lookup.py` | Disc identification before ripping and library ownership checks |
+| `rip_progress.py` | Filed totals, free space and active rip progress |
+| `setup_checks.py` | Installation and library-folder readiness checks |
+| `library_reports.py` | Library completeness, duplicate formats and media-server reports |
 | `rip_all.py` | Finds drives and runs MakeMKV |
 | `identify.py` | Works out what's on a disc: movie or TV, which titles are episodes or extras |
 | `extras.py`, `discdb.py`, `crosscheck.py` | Naming extras, recognising known discs, and second opinions from other databases |
@@ -56,8 +60,10 @@ A quick map of the code:
 | `desktop.py`, `launcher.py` | The window, the tray icon and the Windows bits |
 | `review.html` | The whole interface |
 
-The `app_*` services do not import `app` or `review`. The application supplies configuration,
-library lookups, review operations and desktop callbacks where needed. Progress caches and library-report state
+The service modules do not import `app`. The application supplies configuration, library
+lookups, review operations and desktop callbacks where needed. `web.py` extends the Review
+HTTP handler and receives its application services explicitly. `desktop_lifecycle.py` owns
+the ripper reference, tray and shutdown state. Progress caches and library-report state
 belong to service instances created by `app.py`; HTTP handlers use those same instances.
 Settings writes remain inside the application's configuration lock, followed by reloading
 Review and waking the ripper.

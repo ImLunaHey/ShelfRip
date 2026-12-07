@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import discs
 TMP = discs.setup_env({})
-import app_ripper
+import ripper
 import rip_all
 
 
@@ -19,9 +19,9 @@ class RipperServices(unittest.TestCase):
         self.addCleanup(self.stack.close)
         for name in ('ON_EJECT', 'ON_DONE', 'ON_LOW_SPACE', 'ON_CHOOSE', 'ON_ERROR'):
             self.stack.enter_context(patch.object(rip_all, name, []))
-        self.stack.enter_context(patch.object(app_ripper, 'read_config', return_value={
+        self.stack.enter_context(patch.object(ripper, 'read_config', return_value={
             'auto_rip': True, 'offer_error_reports': False}))
-        self.thread = self.stack.enter_context(patch.object(app_ripper.threading, 'Thread'))
+        self.thread = self.stack.enter_context(patch.object(ripper.threading, 'Thread'))
         self.review = SimpleNamespace(
             RIP_ROOT=TMP / 'rip', JOBS={}, UPDATING=False,
             list_plans=Mock(return_value=[]), plan_new_folders=Mock(return_value=1))
@@ -29,13 +29,13 @@ class RipperServices(unittest.TestCase):
         self.setup = Mock(return_value=[{'name': 'Fixture', 'ok': True}])
         self.stats = Mock(return_value={'discs': 3})
         self.active = Mock(return_value=[])
-        self.ripper = app_ripper.Ripper(
+        self.ripper = ripper.Ripper(
             review=self.review, notify=self.notify, weekly_recap=Mock(),
             setup_check=self.setup, job_stats=self.stats, rips_in_progress=self.active)
 
     def test_state_uses_supplied_services_and_refreshes_leftovers(self):
-        with patch.object(app_ripper.health, 'leftovers', return_value=[123]) as leftovers, \
-                patch.object(app_ripper.health, 'makemkv_window_open', return_value=True):
+        with patch.object(ripper.health, 'leftovers', return_value=[123]) as leftovers, \
+                patch.object(ripper.health, 'makemkv_window_open', return_value=True):
             state = self.ripper.state()
             self.assertTrue(state['auto'])
             self.assertEqual(state['stats'], {'discs': 3})

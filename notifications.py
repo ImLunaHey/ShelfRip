@@ -9,6 +9,9 @@ import threading
 import urllib.request
 
 import desktop
+import paths
+import progress
+from pathlib import Path
 
 
 def brrr_url(value: str) -> str:
@@ -64,3 +67,28 @@ def notify(title: str, text: str, cfg: dict, *, tray) -> None:
             except Exception:
                 pass  # delivery is best effort; never log the secret webhook
     threading.Thread(target=run, daemon=True).start()
+
+
+def weekly_recap(cfg: dict, notify) -> None:
+    """Sunday evening: a notification with your week (once a week, only if you filed something)."""
+    import datetime as _dt
+    now = _dt.datetime.now()
+    if now.weekday() != 6 or now.hour < 18:
+        return
+    state_path = paths.DATA_DIR / "recap.json"
+    try:
+        sent = json.loads(state_path.read_text(encoding="utf-8")).get("sent")
+    except Exception:
+        sent = None
+    week = (now.date() - _dt.timedelta(days=6)).isoformat()
+    if sent == week:
+        return
+    if not cfg.get("output_root"):
+        return
+    w = progress.compute(Path(cfg["output_root"]), int(cfg.get("job_total_discs") or 0))["week"]["this"]
+    state_path.write_text(json.dumps({"sent": week}), encoding="utf-8")
+    if w["discs"]:
+        last = progress.compute(Path(cfg["output_root"]), int(cfg.get("job_total_discs") or 0))["week"]["last"]
+        more = f" That's {w['discs'] - last['discs']} more than last week." if w["discs"] > last["discs"] else ""
+        notify("Your week on the shelf", f"You filed {w['discs']} disc{'s' if w['discs'] != 1 else ''}: "
+               f"{w['hours']:g} hours and {w['extras']} extras, for {w['xp']:,} XP.{more}")

@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
+import rip_all
 import re
 import sys
 
@@ -9,7 +12,7 @@ import identify
 import naming
 import paths
 import supporting
-from app_notifications import brrr_url
+from notifications import brrr_url
 
 
 JOB_DEFAULTS = {"auto_file": True, "auto_file_minutes": 15, "audio_language": "eng", "subtitle_language": "",
@@ -100,6 +103,7 @@ SETTINGS += [("support_language", "Metadata and artwork language (e.g. en, ja)",
              ("fanart_api_key", "fanart.tv API key (optional, for additional artwork)", "secret")]
 JOB_DEFAULTS.update({key: False for key in supporting.OPTIONS})
 JOB_DEFAULTS.update(support_language="en", support_subtitle_language="")
+
 
 def read_config(strict: bool = False) -> dict:
     """The saved settings as a dict ({} when there are none yet).
@@ -220,3 +224,57 @@ def save_values(values: dict) -> None:
     if password_changed and sys.platform.startswith("linux"):
         import linux_keyring
         linux_keyring.cleanup(previous_password)
+
+
+def settings_view(raw: dict, *, setup_check, update: dict, tray, desktop_status: dict) -> dict:
+    """Every setting for the Settings page and setup wizard: saved value or default, label,
+    kind and choices. Secrets are never sent back, only whether one is saved."""
+    merged = {"check_plex_before_rip": True, "notifications": True, "check_updates": True, **JOB_DEFAULTS}
+    merged.update(rip_all.DEFAULT_CONFIG)
+    merged.update(identify.DEFAULTS)
+    merged.update(raw)
+    out = []
+    for key, label, kind in SETTINGS:
+        v = merged.get(key, "")
+        if kind == "secret":  # never send a key back to the page
+            v = bool(v) and "paste" not in str(v).lower()
+        row = {"key": key, "label": label, "kind": kind, "value": v}
+        if kind == "select":
+            row["choices"] = CHOICES.get(key, [])
+        out.append(row)
+    lib = str(merged.get("plex_library_root") or "").strip()
+    found = identify.library_dirs(merged)
+    for row in out:  # what an empty Movies/TV folder setting means right now
+        kind = {"movies_folder": "movies", "tv_folder": "tv"}.get(row["key"])
+        if kind:
+            name = found[kind]
+            there = (bool(lib) or identify.is_full_path(name)) and identify.lib_path(Path(lib), name).is_dir()
+            row["placeholder"] = f"{name} ({'found in your library' if there else 'made when the first disc is filed'})"
+            row["value"] = identify.clean_lib_dir(row["value"], lib) or row["value"]
+        elif row["key"] in ("handbrake_cli", "handbrake_preset_file", "handbrake_preset"):
+            import handbrake
+            if row["key"] == "handbrake_cli":
+                row["placeholder"] = handbrake.cli(merged) or "not found: download HandBrakeCLI from handbrake.fr"
+            elif row["key"] == "handbrake_preset_file":
+                f = handbrake.preset_file(merged)
+                row["placeholder"] = str(f) if f else "export your preset from HandBrake (Presets > Export)"
+            else:
+                names = [p["PresetName"] for p in handbrake.presets(merged)]
+                row["placeholder"] = ("for example " + ", ".join(names[:4])) if names else "the name of your saved preset"
+                row["presets"] = names
+        elif row["key"] == "music_library_root" and lib:
+            import music
+            mr = str(music.music_root(merged))
+            row["placeholder"] = f"{mr} ({'found in your library' if os.path.isdir(mr) else 'made when the first CD is filed'})"
+    password_storage = {}
+    if sys.platform.startswith("linux"):
+        import linux_keyring
+        password_storage = linux_keyring.status()
+    return {"settings": out, "path": str(identify.CONFIG_PATH), "setup": setup_check(), "version": update,
+            "password_storage": password_storage,
+            "desktop": {"tray_active": bool(tray and tray.ok),
+                        "tray_error": getattr(tray, "error", "") if tray else "Tray is disabled.",
+                        **desktop_status,
+                        "background": "--background" in sys.argv},
+            "platform": sys.platform, "first_run": not raw.get("setup_done") and not raw.get("migrated_from"),
+            "setup_step": raw.get("setup_step") or 0}

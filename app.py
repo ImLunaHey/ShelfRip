@@ -1,312 +1,49 @@
-r"""
-app.py - Shelfrip: one app for ripping, naming, reviewing and filing.
-
-Double-click Shelfrip.exe (installed), or "Run Shelfrip.bat" in a copy run from the scripts. It opens one
-page in your browser
-(http://localhost:8765, only reachable from this PC) with three tabs:
-
-  Drives    what's in each drive and how far each rip has got. Auto-rip rips every disc
-            as soon as you insert it; "Rip loaded discs now" rips what's in the drives once.
-  Review    the review page: check names, then file into Plex. New rips are named here
-            automatically as soon as they finish.
-  Settings  folders, MakeMKV/MKVToolNix locations, Plex address, and your keys (keys are
-            never shown, only whether they're set).
-
-Keep the app's window open while it works (it's minimized to the taskbar). Use Quit on the
-page, or close that window, to stop it.
-
-Only the Python standard library is used.
-"""
-
+"""Assemble and start Shelfrip’s desktop application and local HTTP server."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 import os
 import signal
-import socket
 import sys
 import threading
 import time
 import urllib.parse
 import urllib.request
-from http.server import ThreadingHTTPServer
 
 import desktop
 import health
-import tidy
-import progress  # noqa: F401  (bundled into the exe)
-import trouble
 import identify
 import paths
 import review
 import rip_all
-import supporting
 
-import app_discs
-import app_notifications
-import app_progress
-import app_reports
-import app_settings
-import app_setup
-from app_ripper import Ripper
-from app_discs import disc_kind, identify_disc, label_guess
-from app_reports import report_media_server
-from app_setup import rip_folder_in_library
-from app_settings import JOB_DEFAULTS, SECRETS, SETTINGS, CHOICES
+import notifications
+import rip_progress
+import library_reports
+import settings
+import setup_checks
+import diagnostics
+import updates
+from updates import installed_copy
+import web
+from desktop_lifecycle import Lifecycle
+from ripper import Ripper
+from settings import JOB_DEFAULTS
+
+
+RUNTIME = Lifecycle(review, Path(__file__).resolve())
 
 
 def notify(title: str, text: str) -> None:
-    app_notifications.notify(title, text, _read_config(), tray=lambda: TRAY)
-
-
-def in_plex_already(dev: str, label: str, cfg: dict, ident: dict | None = None) -> str:
-    return app_discs.in_plex_already(dev, label, cfg, ident, library=review.library)
-
-
-RIPPER: Ripper | None = None
+    notifications.notify(title, text, _read_config(), tray=lambda: RUNTIME.tray)
 
 
 def weekly_recap() -> None:
-    """Sunday evening: a notification with your week (once a week, only if you filed something)."""
-    import datetime as _dt
-    now = _dt.datetime.now()
-    if now.weekday() != 6 or now.hour < 18:
-        return
-    state_path = paths.DATA_DIR / "recap.json"
-    try:
-        sent = json.loads(state_path.read_text(encoding="utf-8")).get("sent")
-    except Exception:
-        sent = None
-    week = (now.date() - _dt.timedelta(days=6)).isoformat()
-    if sent == week:
-        return
-    cfg = {**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **_read_config()}
-    if not cfg.get("output_root"):
-        return
-    w = progress.compute(Path(cfg["output_root"]), int(cfg.get("job_total_discs") or 0))["week"]["this"]
-    state_path.write_text(json.dumps({"sent": week}), encoding="utf-8")
-    if w["discs"]:
-        last = progress.compute(Path(cfg["output_root"]), int(cfg.get("job_total_discs") or 0))["week"]["last"]
-        more = f" That's {w['discs'] - last['discs']} more than last week." if w["discs"] > last["discs"] else ""
-        notify("Your week on the shelf", f"You filed {w['discs']} disc{'s' if w['discs'] != 1 else ''}: "
-               f"{w['hours']:g} hours and {w['extras']} extras, for {w['xp']:,} XP.{more}")
+    notifications.weekly_recap({**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **_read_config()}, notify)
 
 
-def busy_labels() -> set[str]:
-    """Discs in a drive right now: their folders are never tidied away."""
-    return {d["disc_label"] for d in (RIPPER.drives if RIPPER else []) if d.get("loaded") and d.get("disc_label")}
-TRAY: "desktop.Tray | None" = None
-
-
-def tray_status() -> str:
-    """One line for the tray icon: what the drives are doing and what's waiting."""
-    if not RIPPER:
-        return "Shelfrip"
-    parts = []
-    for d in RIPPER.drives:
-        st = rip_all.STATUS.get(d["device"], {})
-        if d["device"] in RIPPER.busy:
-            pct = st.get("pct")
-            parts.append(f"{d['device']} ripping" + (f" {pct}%" if pct else ""))
-    try:
-        n = len(review.list_plans())
-    except Exception:
-        n = 0
-    if n:
-        parts.append(f"{n} to review")
-    return " · ".join(parts) or ("Auto-rip on, waiting for a disc" if RIPPER.auto else "Idle")
-
-
-_EXIT_LOCK = threading.Lock()
-STOP_REQUESTED = False
-
-
-def active_jobs() -> list[str]:
-    import importer
-    running = sorted(RIPPER.busy) if RIPPER else []
-    running += [k for k, j in review.JOBS.items() if j.get("state") == "running"]
-    running += [k for k, j in importer.JOBS.items() if j.get("state") in ("running", "naming")]
-    if supporting.snapshot()["state"] == "running":
-        running.append("TV supporting files")
-    return running
-
-
-def _confirm_exit(ask: bool) -> bool:
-    running = active_jobs()
-    if running and ask and os.name == "nt":
-        import ctypes
-        u32 = ctypes.WinDLL("user32")
-        u32.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
-        if u32.MessageBoxW(None, f"Still working on: {', '.join(running)}.\n\nQuitting stops it (a rip is cut off and "
-                           "starts again next time). Quit anyway?", "Quit Shelfrip", 0x4 | 0x30 | 0x40000) != 6:
-            return False  # MB_YESNO | MB_ICONWARNING | MB_TOPMOST; 6 = Yes
-    elif running and ask:
-        rip_all.log("Still working. Use Quit or Restart on the page to confirm stopping active jobs.")
-        return False
-    return True
-
-
-def stop_work() -> None:
-    """Stop new work before closing supervised rippers and ongoing filing jobs."""
-    supporting.cancel_refresh()
-    if RIPPER:
-        RIPPER.stopping.set()
-        RIPPER.auto = RIPPER.rip_once = False
-        RIPPER.wake.set()
-    for dev in list(rip_all.PROCS) + list(rip_all.PICKS):
-        rip_all.cancel(dev)
-    for job in list(review.JOBS.values()):
-        if job.get("state") == "running":
-            job["stop"] = True
-    import processes
-    processes.shutdown()
-    deadline = time.monotonic() + 5
-    for worker in list(review.THREADS.values()):
-        if worker is not threading.current_thread() and worker.is_alive():
-            worker.join(timeout=max(0, deadline - time.monotonic()))
-
-
-def quit_app(ask: bool = True) -> None:
-    if not _confirm_exit(ask):
-        return
-    if not _EXIT_LOCK.acquire(blocking=False):
-        return
-    stop_work()
-    if TRAY:
-        TRAY.remove()
-    if sys.platform.startswith("linux"):
-        import linux_window
-        linux_window.close()
-    os._exit(0)
-
-
-HUNG = {"why": ""}
-
-
-def app_problem(url: str) -> str:
-    """'' if Shelfrip is working, else what isn't (checked from the tray's own thread)."""
-    try:
-        with urllib.request.urlopen(url + "api/version", timeout=8) as r:
-            r.read()
-    except Exception:
-        return "Its page has stopped answering."
-    if RIPPER and time.time() - RIPPER.beat > 20 * 60:
-        return "It has stopped checking the drives."
-    return ""
-
-
-def restart_app(ask: bool = True, entry: Path | None = None) -> None:
-    """Start a fresh Shelfrip (after a short pause, so this one has let go of its port) and quit."""
-    import base64
-    import subprocess
-    if not _confirm_exit(ask):
-        return
-    if sys.platform.startswith("linux"):
-        if not _EXIT_LOCK.acquire(blocking=False):
-            return
-        stop_work()
-        if TRAY:
-            TRAY.remove()
-        import linux_window
-        linux_window.close()
-        # exec preserves the process ID and environment, closes non-inheritable
-        # sockets and resets all worker threads. No helper can race the old server.
-        command = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(entry or Path(__file__).resolve())]
-        args = [a for a in sys.argv[1:] if not a.startswith("--port=")]
-        os.execv(sys.executable, command + args + [f"--port={review.PORT}"])
-        return
-    if getattr(sys, "frozen", False):
-        exe, args = sys.executable, []
-    else:
-        pyw = Path(sys.executable).with_name("pythonw.exe")
-        exe, args = str(pyw if pyw.exists() else sys.executable), [str(Path(__file__).resolve())]
-    q = lambda x: "'" + str(x).replace("'", "''") + "'"
-    ps = f"Start-Sleep -Seconds 4; Start-Process -FilePath {q(exe)}" + (f" -ArgumentList {','.join(q(a) for a in args)}" if args else "")
-    if os.name == "nt":
-        if not _EXIT_LOCK.acquire(blocking=False):
-            return
-        stop_work()  # finish cleanup before starting the replacement's delay
-        subprocess.Popen(["powershell", "-NoProfile", "-EncodedCommand", base64.b64encode(ps.encode("utf-16-le")).decode()],
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0),
-                         close_fds=True)
-        if TRAY:
-            TRAY.remove()
-        os._exit(0)
-        return
-    quit_app(ask=False)
-
-
-def start_tray(url: str, use_window: bool) -> None:
-    """The notification-area icon and its menu (open, auto-rip on/off, show the log, quit)."""
-    global TRAY
-    shown = {"console": False}
-
-    def toggle_auto():
-        RIPPER.auto = not RIPPER.auto
-        rip_all.log("Auto-rip on: insert discs any time" if RIPPER.auto else "Auto-rip off")
-        RIPPER.wake.set()
-
-    def toggle_console():
-        shown["console"] = not shown["console"]
-        desktop.show_console(shown["console"])
-
-    def tray_action(action):
-        if sys.platform.startswith("linux") and not _confirm_exit(True):
-            desktop.open_window(url, use_window)
-            desktop.notify("Shelfrip is still working", "Use Restart or Quit on the page to confirm stopping active jobs.")
-            return
-        action()
-
-    def menu():
-        try:
-            n = len(review.list_plans())
-        except Exception:
-            n = 0
-        items = [(f"Not responding: {HUNG['why']}", None) if HUNG["why"] else (f"Shelfrip: {tray_status()}", None), None,
-                 ("Open Shelfrip", lambda: desktop.open_window(url, use_window))]
-        if n:
-            items.append((f"Review {n} disc{'s' if n != 1 else ''}", lambda: desktop.open_window(url + "#review", use_window)))
-        items.append(("Pause auto-rip" if RIPPER and RIPPER.auto else "Turn auto-rip on", toggle_auto))
-        if console:
-            items.append(("Hide log window" if shown["console"] else "Show log window", toggle_console))
-        elif desktop.LOG_PATH.exists():
-            items.append(("Open the log", lambda: desktop.open_file(desktop.LOG_PATH)))
-        items += [None, ("Restart Shelfrip", lambda: tray_action(restart_app)),
-                  ("Quit Shelfrip", lambda: tray_action(quit_app))]
-        return items
-
-    console = desktop.owns_console()
-    tray = desktop.create_tray("Shelfrip", lambda: desktop.open_window(url, use_window), menu)
-    TRAY = tray  # retain failure details for Settings; a missing tray doesn't stop the app
-    if not tray.start():
-        return
-    if console:
-        desktop.show_console(False)  # the tray icon is the way back in now
-
-    def keep_tip_fresh():
-        fails, warned = 0, False
-        while True:
-            time.sleep(10)
-            problem = app_problem(url)  # is the page still answering, and the drive watcher still running?
-            fails = fails + 1 if problem else 0
-            HUNG["why"] = problem if fails >= 3 else ""
-            try:
-                if HUNG["why"]:
-                    tray.set_tip("Shelfrip isn't responding: right-click to restart it")
-                    if not warned:
-                        warned = True
-                        tray.notify("Shelfrip isn't responding", f"{problem} Right-click the Shelfrip icon by the clock "
-                                    "and choose Restart Shelfrip.")
-                else:
-                    warned = False
-                    tray.set_tip(f"Shelfrip: {tray_status()}")
-            except Exception:
-                pass
-    threading.Thread(target=keep_tip_fresh, daemon=True).start()
-
-
-PROGRESS = app_progress.ProgressService()
+PROGRESS = rip_progress.ProgressService()
 
 
 def job_stats(waiting: int, ripping: int) -> dict:
@@ -315,13 +52,7 @@ def job_stats(waiting: int, ripping: int) -> dict:
 
 
 def dismiss_damaged(label: str) -> None:
-    from pathlib import Path
-    p = Path({**rip_all.DEFAULT_CONFIG, **_read_config()}["output_root"]) / rip_all.DAMAGED
-    try:
-        rows = json.loads(p.read_text(encoding="utf-8"))
-        p.write_text(json.dumps([r for r in rows if r.get("label") != label], indent=2), encoding="utf-8")
-    except Exception:
-        pass
+    rip_progress.dismiss_damaged(label, {**rip_all.DEFAULT_CONFIG, **_read_config()})
 
 
 def rips_in_progress(root) -> list[dict]:
@@ -329,10 +60,10 @@ def rips_in_progress(root) -> list[dict]:
 
 
 def setup_check() -> list[dict]:
-    return app_setup.setup_check({**rip_all.DEFAULT_CONFIG, **identify.DEFAULTS, **_read_config()})
+    return setup_checks.setup_check({**rip_all.DEFAULT_CONFIG, **identify.DEFAULTS, **_read_config()})
 
 
-LIBRARY_REPORT = app_reports.LibraryReport()
+LIBRARY_REPORT = library_reports.LibraryReport()
 REPORT = LIBRARY_REPORT.state
 
 
@@ -344,203 +75,26 @@ UPDATE: dict = {"app": paths.APP_NAME, "current": paths.APP_VERSION}
 BOOT = f"{os.getpid()}-{time.time_ns()}"  # exec restarts retain the PID; every boot still needs a new ID
 
 
-def _ver(v: str) -> tuple:
-    return tuple(int(x) for x in __import__("re").findall(r"\d+", v)[:3])
-
-
-def installed_copy() -> bool:
-    """Is this the installed Shelfrip (not the portable zip or the scripts)? Only then can it update itself."""
-    if sys.platform.startswith("linux"):
-        import linux_install
-        return linux_install.installed(paths.APP_DIR)
-    return bool(getattr(sys, "frozen", False)) and (Path(sys.executable).parent / "unins000.exe").exists()
-
-
 def install_update() -> None:
-    """Download the new installer and run it. It closes Shelfrip, updates it and starts it again."""
-    import tempfile
-    url, size = UPDATE.get("installer"), UPDATE.get("size") or 0
-    UPDATE.update(step="downloading", got=0)
-    try:
-        if sys.platform.startswith("linux"):
-            import linux_update
-            with review.LOCK:
-                review.UPDATING = True
-            def ensure_idle():
-                if active_jobs():
-                    raise ValueError("Work started before the update. Try again after it finishes.")
-            ensure_idle()
-            entry = linux_update.install(UPDATE, paths.UPDATE_REPO, lambda n: UPDATE.update(got=n), ensure_idle)
-            UPDATE["step"] = "installing"
-            restart_app(ask=False, entry=entry)
-            return
-        dst = Path(tempfile.gettempdir()) / f"Shelfrip Setup {UPDATE.get('latest')}.exe"
-        req = urllib.request.Request(url, headers={"User-Agent": paths.USER_AGENT})
-        with urllib.request.urlopen(req, timeout=60) as r, open(dst, "wb") as f:
-            while True:
-                buf = r.read(1 << 20)
-                if not buf:
-                    break
-                f.write(buf)
-                UPDATE["got"] = UPDATE.get("got", 0) + len(buf)
-        if size and dst.stat().st_size != size:
-            raise OSError("the download was incomplete")
-        UPDATE["step"] = "installing"
-        import subprocess
-        subprocess.Popen([str(dst), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
-                         close_fds=True, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
-        threading.Timer(2.0, lambda: quit_app(ask=False)).start()
-    except Exception as exc:
-        UPDATE.update(step="error", error=f"Couldn't update: {exc}. Download it from the link instead.")
-    finally:
-        review.UPDATING = False
+    updates.install_update(UPDATE, review=review, lifecycle=RUNTIME)
 
 
 def make_problem_report() -> Path:
-    """A zip of the logs and settings (keys removed) to send when asking for help."""
-    import platform
-    import zipfile
-    cfg = _read_config()
-    secret = ("key", "token", "secret", "password", "notify_url", "install_id")
-    safe_cfg = {k: ("(removed)" if any(s in k.lower() for s in secret) and v else v) for k, v in cfg.items()}
-    out_dir = paths.DATA_DIR / "reports"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    dst = out_dir / f"Shelfrip report {time.strftime('%Y-%m-%d %H%M')}.zip"
-    rip_root = review.RIP_ROOT
-    info = [f"Shelfrip {paths.APP_VERSION}", f"Python {platform.python_version()} on {platform.platform()}",
-            f"Frozen: {bool(getattr(sys, 'frozen', False))}, installed: {installed_copy()}", "", "Setup:"]
-    try:
-        info += [f"  {x['name']}: {'ok' if x['ok'] else 'NOT OK'} ({x['detail']})" for x in setup_check()]
-    except Exception as exc:
-        info.append(f"  couldn't check: {exc}")
-    try:
-        info += ["", "Drives:"] + [f"  {d['device']} {d.get('label') or '(empty)'}: {d.get('state') or ''} "
-                                   f"{d.get('message') or ''} {d.get('stuck') or ''}" for d in RIPPER.state()["drives"]]
-    except Exception:
-        pass
-    try:
-        info += ["", "Rip folder:"] + [f"  {d.name}  {sum(f.stat().st_size for f in d.rglob('*') if f.is_file()) / 1e9:.1f} GB"
-                                       for d in sorted(rip_root.iterdir()) if d.is_dir() and not d.name.startswith("_")]
-    except Exception:
-        pass
-    try:
-        info += ["", f"MakeMKV window open: {health.makemkv_window_open()}; "
-                     f"makemkvcon left over from before: {len(health.leftovers())}"]
-    except Exception:
-        pass
-    with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("about.txt", "\n".join(info))
-        z.writestr("config (keys removed).json", json.dumps(safe_cfg, indent=2))
-        try:  # MakeMKV's own output for the latest rips: what it read, and any error it gave
-            recent = sorted([d for d in rip_root.iterdir() if d.is_dir() and (d / "makemkv_info.txt").exists()]
-                            + [d for d in (rip_root / "_Filed").glob("*") if (d / "makemkv_info.txt").exists()],
-                            key=lambda d: (d / "makemkv_info.txt").stat().st_mtime, reverse=True)[:3]
-            for d in recent:
-                for name in ("rip.log", "makemkv_info.txt", "disc_info.json"):
-                    f = d / name
-                    if f.exists():
-                        z.writestr(f"rips/{d.name}/{name}", f.read_bytes()[-3_000_000:])
-        except OSError:
-            pass
-        for f, name in ((desktop.LOG_PATH, "shelfrip.log"), (desktop.LOG_PATH.with_suffix(".old.log"), "shelfrip.old.log"),
-                        (rip_root / "disc_ripper.log", "disc_ripper.log"), (rip_root / "rip_history.csv", "rip_history.csv"),
-                        (rip_root / "damaged_discs.json", "damaged_discs.json")):
-            try:
-                if f.exists():
-                    data = f.read_bytes()
-                    z.writestr(name, data[-3_000_000:])
-            except OSError:
-                pass
-    return dst
+    return diagnostics.make_problem_report(_read_config(), review.RIP_ROOT, installed=installed_copy(),
+                                           setup_check=setup_check, drive_state=lambda: RUNTIME.ripper.state())
 
 
 def check_update() -> None:
-    """Ask GitHub once, at start, whether there's a newer release. Never blocks or fails loudly."""
-    if not paths.UPDATE_REPO or not _read_config().get("check_updates", True):
-        return
-    try:
-        req = urllib.request.Request(f"https://api.github.com/repos/{paths.UPDATE_REPO}/releases/latest",
-                                     headers={"User-Agent": paths.USER_AGENT, "Accept": "application/vnd.github+json"})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            rel = json.loads(r.read().decode("utf-8"))
-        tag = str(rel.get("tag_name") or "")
-        if tag and _ver(tag) > _ver(paths.APP_VERSION):
-            UPDATE.update(latest=tag.lstrip("v"), url=rel.get("html_url") or "")
-            import re as _re
-            # downloads must come from this same repo, whatever its owner is called now (repos can move)
-            home = str(rel.get("html_url") or "").split("/releases/")[0].lower()
-            for a in rel.get("assets") or []:
-                url = str(a.get("browser_download_url") or "")
-                if sys.platform.startswith("linux"):
-                    import linux_update
-                    if linux_update.release_asset(a, tag.lstrip("v"), paths.UPDATE_REPO):
-                        UPDATE.update(installer=url, size=int(a.get("size") or 0), digest=a["digest"],
-                                      can_install=installed_copy())
-                    continue
-                if _re.search(r"setup.*\.exe$", str(a.get("name") or ""), _re.I) and home.startswith("https://github.com/") and \
-                        url.lower().startswith(home + "/releases/download/"):
-                    UPDATE.update(installer=url, size=int(a.get("size") or 0), can_install=installed_copy())
-    except Exception:
-        pass
+    updates.check_update(_read_config(), UPDATE)
 
 
 def _read_config(strict: bool = False) -> dict:
-    return app_settings.read_config(strict)
+    return settings.read_config(strict)
 
 
 def settings_view() -> dict:
-    """Every setting for the Settings page and setup wizard: saved value or default, label,
-    kind and choices. Secrets are never sent back, only whether one is saved."""
-    raw = _read_config()
-    merged = {"check_plex_before_rip": True, "notifications": True, "check_updates": True, **JOB_DEFAULTS}
-    merged.update(rip_all.DEFAULT_CONFIG)
-    merged.update(identify.DEFAULTS)
-    merged.update(raw)
-    out = []
-    for key, label, kind in SETTINGS:
-        v = merged.get(key, "")
-        if kind == "secret":  # never send a key back to the page
-            v = bool(v) and "paste" not in str(v).lower()
-        row = {"key": key, "label": label, "kind": kind, "value": v}
-        if kind == "select":
-            row["choices"] = CHOICES.get(key, [])
-        out.append(row)
-    lib = str(merged.get("plex_library_root") or "").strip()
-    found = identify.library_dirs(merged)
-    for row in out:  # what an empty Movies/TV folder setting means right now
-        kind = {"movies_folder": "movies", "tv_folder": "tv"}.get(row["key"])
-        if kind:
-            name = found[kind]
-            there = (bool(lib) or identify.is_full_path(name)) and identify.lib_path(Path(lib), name).is_dir()
-            row["placeholder"] = f"{name} ({'found in your library' if there else 'made when the first disc is filed'})"
-            row["value"] = identify.clean_lib_dir(row["value"], lib) or row["value"]
-        elif row["key"] in ("handbrake_cli", "handbrake_preset_file", "handbrake_preset"):
-            import handbrake
-            if row["key"] == "handbrake_cli":
-                row["placeholder"] = handbrake.cli(merged) or "not found: download HandBrakeCLI from handbrake.fr"
-            elif row["key"] == "handbrake_preset_file":
-                f = handbrake.preset_file(merged)
-                row["placeholder"] = str(f) if f else "export your preset from HandBrake (Presets > Export)"
-            else:
-                names = [p["PresetName"] for p in handbrake.presets(merged)]
-                row["placeholder"] = ("for example " + ", ".join(names[:4])) if names else "the name of your saved preset"
-                row["presets"] = names
-        elif row["key"] == "music_library_root" and lib:
-            import music
-            mr = str(music.music_root(merged))
-            row["placeholder"] = f"{mr} ({'found in your library' if os.path.isdir(mr) else 'made when the first CD is filed'})"
-    password_storage = {}
-    if sys.platform.startswith("linux"):
-        import linux_keyring
-        password_storage = linux_keyring.status()
-    return {"settings": out, "path": str(identify.CONFIG_PATH), "setup": setup_check(), "version": UPDATE,
-            "password_storage": password_storage,
-            "desktop": {"tray_active": bool(TRAY and TRAY.ok),
-                        "tray_error": getattr(TRAY, "error", "") if TRAY else "Tray is disabled.",
-                        **linux_desktop_status(),
-                        "background": "--background" in sys.argv},
-            "platform": sys.platform, "first_run": not raw.get("setup_done") and not raw.get("migrated_from"),
-            "setup_step": raw.get("setup_step") or 0}
+    return settings.settings_view(_read_config(), setup_check=setup_check, update=UPDATE,
+                                  tray=RUNTIME.tray, desktop_status=linux_desktop_status())
 
 
 def linux_desktop_status() -> dict:
@@ -558,327 +112,25 @@ def save_settings(values: dict) -> None:
     for the user when a value can't be used or the file can't be read.
     """
     with paths.CONFIG_LOCK:  # the wizard autosaves while you type: one read-modify-write at a time
-        _save_settings(values)
+        settings.save_values(values)
     review.reload_config()
-    if RIPPER:
-        RIPPER.wake.set()
+    if RUNTIME.ripper:
+        RUNTIME.ripper.wake.set()
 
 
-def _clean_libraries(v, main: str) -> list[dict]:
-    return app_settings.clean_libraries(v, main)
+Handler = web.make_handler(web.WebServices(
+    lifecycle=RUNTIME, report=REPORT, update=UPDATE, boot=BOOT,
+    read_config=lambda: _read_config(), settings_view=lambda: settings_view(),
+    save_settings=lambda values: save_settings(values), build_report=lambda: build_report(),
+    setup_check=lambda: setup_check(), make_problem_report=lambda: make_problem_report(),
+    install_update=lambda: install_update(), dismiss_damaged=lambda label: dismiss_damaged(label)))
 
 
-def _save_settings(values: dict) -> None:
-    app_settings.save_values(values)
-
-
-class Handler(review.Handler):
-    def do_GET(self):
-        u = urllib.parse.urlparse(self.path)
-        try:
-            if u.path == "/api/drives":
-                return self.send(200, {**RIPPER.state(), "boot": BOOT})
-            if u.path == "/api/settings":
-                return self.send(200, settings_view())
-            if u.path == "/api/report":
-                return self.send(200, REPORT)
-            if u.path == "/api/supporting":
-                return self.send(200, supporting.snapshot())
-            if u.path == "/api/version":
-                import platform
-                return self.send(200, {**UPDATE, "os": platform.platform(terse=True), "donate": paths.DONATE_URL, "discord": paths.DISCORD_URL})
-            if u.path == "/api/inbox":  # feedback and wrong-answer reports, on the copy that deployed the database
-                import community
-                if not community.admin_token():
-                    return self.send(200, {"admin": False})
-                cfg = {**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **_read_config()}
-                try:
-                    fb = community.admin("feedback" + ("?all=1" if "all=1" in (u.query or "") else ""), cfg)
-                    rp = community.admin("reports", cfg)
-                except Exception as exc:
-                    return self.send(200, {"admin": True, "error": f"Couldn't reach the disc database: {exc}"})
-                return self.send(200, {"admin": True, "feedback": fb.get("feedback", []), "reports": rp.get("reports", [])})
-            if u.path == "/api/tidy":
-                return self.send(200, tidy.scan(review.RIP_ROOT, busy_labels()))
-            if u.path == "/api/seasons":
-                return self.send(200, progress.seasons(review.TMDB, review.RIP_ROOT, review.LIB_ROOT))
-            if u.path == "/api/progress":
-                cfg = {**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **_read_config()}
-                if not cfg.get("output_root"):
-                    return self.send(200, {"none": True})
-                return self.send(200, {**progress.compute(Path(cfg["output_root"]), int(cfg.get("job_total_discs") or 0)),
-                                       "sharing": bool(cfg.get("share_discs", True))})
-        except Exception as exc:
-            return self.send(500, {"error": str(exc)})
-        return super().do_GET()
-
-    def do_POST(self):
-        if not review.allowed_origin(self.headers.get("Origin")):
-            return self.send(403, {"error": "forbidden"})
-        u = urllib.parse.urlparse(self.path)
-        if review.UPDATING and u.path not in ("/api/open", "/api/quit"):
-            return self.send(409, {"error": "An update is being installed. Try again after Shelfrip restarts."})
-        if u.path == "/api/supporting":
-            try:
-                body = self.body()
-                if body.get("cancel") is True:
-                    return self.send(200, supporting.cancel_refresh())
-                replace = body.get("replace", False)
-                if not isinstance(replace, bool):
-                    raise ValueError("Choose whether to replace existing supporting files.")
-                cfg = dict(review.CFG)
-                return self.send(200, supporting.start_refresh(cfg, identify.tmdb_for(cfg), replace))
-            except ValueError as exc:
-                return self.send(400, {"error": str(exc)})
-        if u.path == "/api/open":
-            body = self.body()
-            fragment = body.get("fragment", "")
-            if fragment not in ("", "#review", "#settings"):
-                return self.send(400, {"error": "Unknown page."})
-            token = str(body.get("startup_id") or "")[:4096]
-            threading.Thread(target=desktop.open_window,
-                args=(f"http://127.0.0.1:{review.PORT}/{fragment}", _read_config().get("app_window", True), token), daemon=True).start()
-            return self.send(200, {"ok": True})
-        if u.path == "/api/linux/login" and sys.platform.startswith("linux"):
-            try:
-                import linux_install
-                enabled = self.body().get("enabled")
-                if not isinstance(enabled, bool):
-                    raise ValueError("Choose whether to start at login.")
-                linux_install.set_login(enabled)
-                return self.send(200, settings_view())
-            except (OSError, ValueError) as exc:
-                return self.send(400, {"error": str(exc)})
-        if u.path == "/api/report":
-            if REPORT.get("state") != "running":
-                threading.Thread(target=build_report, daemon=True).start()
-                REPORT.update(state="running", step="Starting")
-            return self.send(200, REPORT)
-        if u.path == "/api/pick":  # the Browse buttons on the Settings page
-            b = self.body()
-            got, err = desktop.pick("file" if b.get("kind") == "file" else "folder", str(b.get("start") or ""),
-                                    str(b.get("title") or ""))
-            if err:
-                rip_all.log(f"Browse: {err}")
-            return self.send(200, {"path": got, "available": got is not None, "error": err})
-        if u.path == "/api/import":  # a folder of videos ripped before, to be named like a fresh rip
-            import importer
-            b = self.body()
-            if b.get("status"):
-                return self.send(200, {"jobs": importer.JOBS})
-            src = Path(str(b.get("path") or "").strip().strip('"'))
-            libs = [identify.lib_path(review.LIB_ROOT, v) for v in identify.library_dirs(review.CFG, review.LIB_ROOT).values()]
-            for x in identify.extra_libraries(review.CFG):  # the other libraries, for "Use multiple libraries"
-                libs += [identify.lib_path(Path(x["path"]), v) for v in identify.library_dirs(identify.library_cfg(review.CFG, x["path"]), Path(x["path"])).values()]
-            why = importer.problem(src, review.RIP_ROOT, libs)
-            if why:
-                return self.send(200, {"error": why})
-            if not b.get("go"):  # first ask: what's there, for the confirmation
-                vids = importer.videos(src)
-                return self.send(200, {"path": str(src), "count": len(vids), "gb": round(sum(v.stat().st_size for v in vids) / 1e9, 1),
-                                       "move": importer.same_drive(src, review.RIP_ROOT)})
-            with review.LOCK:
-                if review.UPDATING:
-                    return self.send(409, {"error": "Shelfrip is updating. Import after it restarts."})
-                job = importer.start(src, review.RIP_ROOT, review.CFG, log=rip_all.log,
-                                     on_done=lambda _d: review.plan_new_folders())
-            return self.send(200, {"ok": True, "job": job})
-        if u.path == "/api/tidy":
-            res = tidy.clean(review.RIP_ROOT, [str(x) for x in (self.body().get("ids") or [])], busy_labels())
-            if res["done"]:
-                rip_all.log(f"Tidied the rip folder: {len(res['done'])} item(s), {res['freed'] / 1e9:.1f} GB freed")
-            return self.send(200, res)
-        if u.path == "/api/trouble":  # an error report offered after a failure: send it, or not
-            b = self.body()
-            key = str(b.get("id") or "")
-            if b.get("action") == "send":
-                cfg = {**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **_read_config()}
-                return self.send(200, trouble.send(key, str(b.get("note") or "")[:1000], str(b.get("contact") or ""), cfg))
-            trouble.dismiss(key)
-            return self.send(200, {"ok": True})
-        if u.path == "/api/feedback":
-            import community
-            cfg = {**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **_read_config()}
-            fb = self.body()
-            if fb.get("logs"):
-                try:
-                    fb["setup"] = setup_check()
-                except Exception:
-                    pass
-            return self.send(200, community.send_feedback(fb, cfg))
-        if u.path == "/api/feedbacklogs":  # "See what's sent": the logs a report would carry
-            # (trouble is imported at the top: importing it here too would make it a local name for
-            # all of do_POST and break /api/trouble with UnboundLocalError)
-            cfg = {**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **_read_config()}
-            try:
-                setup = setup_check()
-            except Exception:
-                setup = []
-            text = trouble.logs_text(cfg, str(self.body().get("label") or ""), setup)
-            return self.send(200, {"text": text or "(nothing to send yet)", "size": len(text)})
-        if u.path == "/api/inbox":  # mark feedback done
-            import community
-            cfg = {**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **_read_config()}
-            b = self.body()
-            try:
-                return self.send(200, community.admin("feedback", cfg, {"id": int(b.get("id") or 0), "done": bool(b.get("done", True))}))
-            except Exception as exc:
-                return self.send(200, {"error": str(exc)})
-        if u.path == "/api/inboxlogs":  # download the logs a problem report carried, and open them
-            import community
-            cfg = {**rip_all.DEFAULT_CONFIG, **JOB_DEFAULTS, **_read_config()}
-            r = community.save_feedback_logs(int(self.body().get("id") or 0), cfg)
-            if r.get("path"):
-                try:
-                    desktop.open_file(Path(r["path"]))
-                except OSError:
-                    pass
-            return self.send(200, r)
-        if u.path == "/api/problem":
-            try:
-                dst = make_problem_report()
-            except Exception as exc:
-                return self.send(200, {"error": f"Couldn't make the report: {exc}"})
-            if os.name == "nt":
-                import subprocess
-                subprocess.Popen(["explorer", "/select,", str(dst)])
-            elif sys.platform.startswith("linux"):
-                try:
-                    desktop.open_file(dst.parent)
-                except OSError:
-                    pass  # the response still contains the report's path
-            return self.send(200, {"path": str(dst), "issues": paths.APP_URL + "/issues/new"})
-        if u.path == "/api/update":
-            if not (UPDATE.get("installer") and UPDATE.get("can_install")):
-                return self.send(200, {"error": "There's no update to install."})
-            running = active_jobs()
-            if running:
-                return self.send(200, {"error": f"Still working on {', '.join(running)}. Update once that's done."})
-            if UPDATE.get("step") not in ("downloading", "installing"):
-                UPDATE["step"] = "downloading"
-                threading.Thread(target=install_update, daemon=True).start()
-            return self.send(200, UPDATE)
-        if u.path not in ("/api/rip", "/api/settings", "/api/quit", "/api/restart"):
-            return super().do_POST()
-        try:
-            b = self.body()
-            if u.path == "/api/rip" and b.get("action") == "dismiss_damaged":
-                dismiss_damaged(str(b.get("label") or ""))
-                return self.send(200, {"ok": True})
-            if u.path == "/api/rip":
-                act = b.get("action")
-                if act == "stop_leftovers":
-                    n = health.stop_leftovers()
-                    RIPPER.leftovers.update(t=0.0)
-                    rip_all.log(f"Stopped {n} MakeMKV process(es) left over from before")
-                elif act in ("auto_on", "auto_off"):
-                    RIPPER.auto = act == "auto_on"
-                    rip_all.log("Auto-rip on: insert discs any time" if RIPPER.auto else "Auto-rip off")
-                elif act == "rip_now":
-                    if RIPPER.error:
-                        return self.send(200, {**RIPPER.state(), "error": RIPPER.error})
-                    RIPPER.rip_request = {"state": "pending"}
-                    RIPPER.rip_once = True
-                elif act == "cancel":
-                    if not rip_all.cancel(str(b.get("device") or "")):
-                        return self.send(200, {"error": "That drive isn't ripping."})
-                elif act == "choose":  # the titles you ticked on a drive waiting for them
-                    ids = b.get("ids")
-                    if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
-                        return self.send(200, {"error": "Tick the titles to rip first."})
-                    if not ids:
-                        return self.send(200, {"error": "Tick at least one title, or cancel the rip."})
-                    if not rip_all.choose(str(b.get("device") or ""), ids):
-                        return self.send(200, {"error": "That drive isn't waiting for titles any more."})
-                elif act == "eject":
-                    dev = str(b.get("device") or "")
-                    if dev in RIPPER.busy:
-                        return self.send(200, {"error": "That drive is ripping. Cancel it first."})
-                    rip_all.eject(dev)
-                elif act == "rip_again":  # rip anyway (already ripped, or already in Plex)
-                    dev = str(b.get("device") or "")
-                    if any(d["device"] == dev and d.get("filing") for d in RIPPER.state()["drives"]):
-                        return self.send(200, {"error": "That disc is being filed. Wait until it's done.", **RIPPER.state()})
-                    RIPPER.finished.pop(dev, None)
-                    RIPPER.held.pop(dev, None)
-                    RIPPER.force.add(dev)
-                    RIPPER.rip_once = True
-                RIPPER.wake.set()
-                return self.send(200, {"ok": True, **RIPPER.state()})
-            if u.path == "/api/settings":
-                save_settings(b.get("values") or {})
-                return self.send(200, {"ok": True, **settings_view()})
-            if u.path in ("/api/quit", "/api/restart"):
-                running = active_jobs()
-                if running and not b.get("force"):
-                    return self.send(200, {"busy": running})
-                self.send(200, {"ok": True})
-                action = restart_app if u.path == "/api/restart" else quit_app
-                threading.Timer(0.5, lambda: action(ask=False)).start()
-                return
-        except Exception as exc:
-            return self.send(500, {"error": str(exc)})
-
-
-class Server(ThreadingHTTPServer):
-    # Python lets a server share a port that's already in use (SO_REUSEADDR). On Windows that means
-    # Shelfrip could start on a port another program is using, and the browser would get that
-    # program's answer instead (an "Unsupported method ('GET')" page). Take the port for ourselves.
-    allow_reuse_address = os.name != "nt"
-
-    def service_actions(self):
-        if STOP_REQUESTED:
-            quit_app(ask=False)
-
-    def server_bind(self):
-        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
-
-
-def _is_shelfrip(port: int) -> bool:
-    """Is Shelfrip itself already answering on this port?"""
-    try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=2) as r:
-            info = json.loads(r.read().decode("utf-8"))
-        return info.get("app") == paths.APP_NAME or ("current" in info and "app" not in info)
-    except Exception:
-        return False
-
-
-def _port_taken(port: int) -> bool:
-    """Is anything listening on this port, on 127.0.0.1 or ::1 ("localhost" can mean either)?"""
-    for fam, host in ((socket.AF_INET, "127.0.0.1"), (getattr(socket, "AF_INET6", None), "::1")):
-        if fam is None:
-            continue
-        try:
-            with socket.socket(fam, socket.SOCK_STREAM) as s:
-                s.settimeout(0.5)
-                if s.connect_ex((host, port)) == 0:
-                    return True
-        except OSError:
-            pass
-    return False
-
-
-def open_server() -> tuple[Server | None, int]:
-    """Start the web server on 8765, or the next free port if another program has it.
-    Returns (None, port) when Shelfrip is already running on that port."""
-    for port in range(review.PORT, review.PORT + 20):
-        if _is_shelfrip(port):
-            return None, port
-        if _port_taken(port):
-            print(f"Port {port} is used by another program; trying {port + 1}.")
-            continue
-        try:
-            return Server(("127.0.0.1", port), Handler), port
-        except OSError:
-            continue
-    raise SystemExit(f"Couldn't find a free port between {review.PORT} and {review.PORT + 19}.")
+def open_server():
+    return web.open_server(review.PORT, Handler, RUNTIME)
 
 
 def main() -> None:
-    global RIPPER
     if "--detach" in sys.argv or "--desktop-launch" in sys.argv:
         if not sys.platform.startswith("linux"):
             raise SystemExit("--detach is supported on Linux.")
@@ -900,8 +152,7 @@ def main() -> None:
         # The server loop performs cleanup outside the signal handler. Even
         # starting a thread here could acquire a lock held by interrupted code.
         def stop_signal(*_):
-            global STOP_REQUESTED
-            STOP_REQUESTED = True
+            RUNTIME.stop_requested = True
         signal.signal(signal.SIGTERM, stop_signal)
         signal.signal(signal.SIGHUP, stop_signal)
     if desktop.use_log_file():
@@ -935,7 +186,7 @@ def main() -> None:
             print(f"{len(health.LEFTOVER)} MakeMKV process(es) are still running from before.")
     except Exception:
         pass
-    RIPPER = Ripper(review=review, notify=notify, weekly_recap=weekly_recap,
+    RUNTIME.ripper = Ripper(review=review, notify=notify, weekly_recap=weekly_recap,
                     setup_check=setup_check, job_stats=job_stats, rips_in_progress=rips_in_progress)
     threading.Thread(target=check_update, daemon=True).start()
     try:
@@ -946,7 +197,7 @@ def main() -> None:
         print(f"  couldn't name new rips: {exc}")
     print(f"Shelfrip: {url}  (quit from the tray icon by the clock, or the Quit button on the page)")
     if cfg.get("tray_icon", True) or (os.name == "nt" and (sys.stdout is None or not desktop.owns_console())):
-        start_tray(url, use_window)  # with no console window, the tray icon is the way to quit
+        RUNTIME.start_tray(url, use_window)  # with no console window, the tray icon is the way to quit
     if "--background" not in sys.argv or "--open-window" in sys.argv:
         threading.Timer(0.8, lambda: desktop.open_window(url, use_window)).start()
     if sys.platform.startswith("linux"):
@@ -957,9 +208,9 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        stop_work()
-        if TRAY:
-            TRAY.remove()
+        RUNTIME.stop_work()
+        if RUNTIME.tray:
+            RUNTIME.tray.remove()
         if sys.platform.startswith("linux"):
             import linux_window
             linux_window.close()

@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import discs
 TMP = discs.setup_env({})
 import discdb
-import app
+import disc_lookup
 import catalog
 import community
 import rip_all
@@ -70,9 +70,9 @@ class DVD(unittest.TestCase):
         original_connect = catalog.connect
         with patch.object(catalog, "DB_PATH", db), patch.object(catalog, "connect", side_effect=lambda *args: original_connect(db)), \
                 patch.object(discdb, "fingerprint", return_value=disc):
-            self.assertEqual(app.identify_disc("D:", "unrelated", {"use_thediscdb": False})["title"], "Old record")
+            self.assertEqual(disc_lookup.identify_disc("D:", "unrelated", {"use_thediscdb": False})["title"], "Old record")
             catalog.record(self.plan("New record"), disc, db)
-            self.assertEqual(app.identify_disc("D:", "unrelated", {"use_thediscdb": False})["title"], "New record")
+            self.assertEqual(disc_lookup.identify_disc("D:", "unrelated", {"use_thediscdb": False})["title"], "New record")
         self.assertEqual(catalog.lookup(disc, disc["titles"], db)["title"], "New record")
         with original_connect(db) as con:
             rows = dict(con.execute("SELECT title, content_hash FROM discs"))

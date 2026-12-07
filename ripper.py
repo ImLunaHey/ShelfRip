@@ -11,8 +11,8 @@ import identify
 import paths
 import rip_all
 import trouble
-from app_discs import identify_disc, in_plex_already, label_guess
-from app_settings import JOB_DEFAULTS, read_config
+from disc_lookup import identify_disc, in_plex_already, label_guess
+from settings import JOB_DEFAULTS, read_config
 
 
 class Ripper:
