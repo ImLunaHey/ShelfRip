@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import os
-import re
 import signal
 import socket
 import sys
@@ -39,288 +38,36 @@ import tidy
 import progress  # noqa: F401  (bundled into the exe)
 import trouble
 import identify
-import naming
 import paths
 import review
 import rip_all
 import supporting
 
-JOB_DEFAULTS = {"auto_file": True, "auto_file_minutes": 15, "audio_language": "eng", "subtitle_language": "",
-                "forced_subtitles": True, "retry_failed_titles": True, "job_total_discs": 0,
-                "min_free_gb_rips": 60, "app_window": True, "tray_icon": True, "sounds": True,
-                "skip_clutter": True, "skip_duplicate_features": False, "choose_titles": False,
-                "offer_error_reports": True, "subtitle_check": False, "reference_subtitles": False,
-                "reference_subtitles_per_disc": 10}
-SECRETS = ("tmdb_api_key", "omdb_api_key", "plex_token", "opensubtitles_password", "opensubtitles_api_key",
-           "fanart_api_key", "brrr_notify_url")
-SETTINGS = [  # (key, label, kind)
-    ("output_root", "Rip folder (where discs are ripped to before review)", "text"),
-    ("plex_library_root", "Media library folder (holds your Movies and TV Shows folders)", "text"),
-    ("movies_folder", "Movies folder (inside the media library or anywhere; empty = find it, else Movies)", "text"),
-    ("tv_folder", "TV shows folder (inside the media library or anywhere; empty = find it, else TV Shows)", "text"),
-    ("multiple_libraries", "Use multiple libraries (pick which library each disc is filed into)", "bool"),
-    ("libraries", "Other libraries", "libraries"),
-    ("music_library_root", "Music folder (empty = the music folder in the media library, else Music)", "text"),
-    ("media_server", "Media server (decides how files are named)", "select"),
-    ("provider_ids_in_names", "Include provider IDs in new folder and file names", "bool"),
-    ("extras_style", "How special features are filed", "select"),
-    ("episode_style", "How episode numbers are written in file names", "select"),
-    ("handbrake_enabled", "Re-encode with HandBrake while filing (off = filed exactly as ripped)", "bool"),
-    ("handbrake_cli", "HandBrakeCLI.exe (empty = find it)", "text"),
-    ("handbrake_preset_file", "HandBrake presets file (empty = HandBrake's own)", "text"),
-    ("handbrake_preset", "HandBrake preset name", "text"),
-    ("handbrake_scope", "What HandBrake encodes", "select"),
-    ("handbrake_keep_tracks", "Keep every audio and subtitle track when encoding", "bool"),
-    ("format_folders", "Separate folders per format (Movies\\Blu-Ray\\..., Movies\\DVD\\...)", "bool"),
-    ("use_dvdcompare", "Also look up extras names on DVDCompare (reads its web pages)", "bool"),
-    ("use_community", "Look discs up in the shared Shelfrip disc database", "bool"),
-    ("shared_tmdb", "With no TMDB key of my own, use Shelfrip's shared key (asks TMDB through the Shelfrip server)", "bool"),
-    ("share_discs", "Share what I file with the Shelfrip disc database (anonymous: disc fingerprint, title lengths and names only)", "bool"),
-    ("makemkvcon_path", "MakeMKV command-line program", "text"),
-    ("mkvtoolnix_dir", "MKVToolNix folder", "text"),
-    ("plex_url", "Plex address (Plex only, optional: lets the app check what Plex matched)", "text"),
-    ("cyanrip_path", "cyanrip for music CDs (leave empty to find automatically)", "text"),
-    ("cd_offsets", "CD drive read offsets, e.g. D:6, E:667 (for AccurateRip)", "text"),
-    ("music_lyrics", "Save lyrics next to music tracks (.lrc / .txt, from LRCLIB)", "bool"),
-    ("min_length_seconds", "Skip titles shorter than (seconds)", "number"),
-    ("skip_extras_under_seconds", "Set extras shorter than this to Skip (seconds)", "number"),
-    ("skip_clutter", "Set menus, warnings, promos, trailers for other films, unnamed short clips and Play All titles to Skip", "bool"),
-    ("watch_poll_seconds", "Check drives every (seconds)", "number"),
-    ("eject_after_filing", "Eject each disc once you've filed (or discarded) it", "bool"),
-    ("eject_when_done", "Eject each disc as soon as its rip finishes instead", "bool"),
-    ("check_plex_before_rip", "Don't rip discs your library already has in the same or better quality", "bool"),
-    ("notifications", "Desktop and phone notifications", "bool"),
-    ("phone_notify_url", "Phone alerts: ntfy.sh topic address (optional, e.g. https://ntfy.sh/your-topic)", "text"),
-    ("brrr_notify_url", "brrr webhook (optional)", "secret"),
-    ("auto_rip", "Turn auto-rip on when the app opens", "bool"),
-    ("auto_file", "File discs automatically when everything matched with confidence", "bool"),
-    ("auto_file_minutes", "…after waiting this many minutes (so you can step in)", "number"),
-    ("audio_language", "Default audio language (e.g. eng, jpn)", "text"),
-    ("subtitle_language", "Turn on full subtitles in this language (empty = off)", "text"),
-    ("forced_subtitles", "Show forced subtitles (foreign-dialogue lines) automatically", "bool"),
-    ("retry_failed_titles", "Retry titles that hit read errors once", "bool"),
-    ("offer_error_reports", "When something fails, offer to send an error report", "bool"),
-    ("skip_duplicate_features", "Rip each movie or episode only once (no duplicate copies, scene-by-scene titles or TV Play Alls)", "bool"),
-    ("choose_titles", "Let me choose the titles before each rip starts", "bool"),
-    ("job_total_discs", "Discs you plan to rip, for a progress bar (0 = no goal)", "number"),
-    ("min_free_gb_rips", "Don't start a rip with less than this free in the rip folder (GB)", "number"),
-    ("tmdb_api_key", "TMDB key", "secret"),
-    ("omdb_api_key", "OMDb key", "secret"),
-    ("subtitle_check", "Check episode numbers against what is said in each episode (reads the subtitles)", "bool"),
-    ("reference_subtitles", "Compare with each episode's subtitles from OpenSubtitles.com (free account)", "bool"),
-    ("opensubtitles_username", "OpenSubtitles.com username", "text"),
-    ("opensubtitles_password", "OpenSubtitles.com password", "secret"),
-    ("opensubtitles_api_key", "OpenSubtitles API key (optional: replaces Shelfrip's)", "secret"),
-    ("reference_subtitles_per_disc", "Most subtitle downloads per disc", "number"),
-    ("tesseract_path", "Tesseract OCR, for reading Blu-ray and DVD subtitles", "text"),
-    ("thediscdb_scan_path", "TheDiscDB scanner (optional)", "text"),
-    ("plex_token", "Plex token (Plex only, optional)", "secret"),
-    ("check_updates", "Tell me when a new version of Shelfrip is out", "bool"),
-    ("sounds", "Play sounds (a chime when a disc is filed, a fanfare when you level up)", "bool"),
-    ("app_window", "Open Shelfrip in its own window (not a browser tab)", "bool"),
-    ("tray_icon", "Keep Shelfrip running by the clock when its window is closed (Quit from the icon's menu)", "bool"),
-]
-CHOICES = {"media_server": [{"value": k, "label": v} for k, v in naming.SERVERS.items()],
-           "extras_style": [{"value": "folders", "label": "In folders: Featurettes\\Making Of.mkv"},
-                            {"value": "suffix", "label": "Tagged in the name: Making Of-featurette.mkv"}],
-           "handbrake_scope": [{"value": "main", "label": "Movies and episodes only"},
-                               {"value": "all", "label": "Everything, special features too"}],
-           "episode_style": [{"value": "lower", "label": "s01e02 (as in Plex's guide)"},
-                             {"value": "upper", "label": "S01E02"}]}
-SETTINGS += [(key, label, "bool") for key, label in supporting.OPTIONS.items()]
-SETTINGS += [("support_language", "Metadata and artwork language (e.g. en, ja)", "text"),
-             ("support_subtitle_language", "Subtitle language (e.g. eng, jpn)", "text"),
-             ("fanart_api_key", "fanart.tv API key (optional, for additional artwork)", "secret")]
-JOB_DEFAULTS.update({key: False for key in supporting.OPTIONS})
-JOB_DEFAULTS.update(support_language="en", support_subtitle_language="")
+import app_discs
+import app_notifications
+import app_progress
+import app_reports
+import app_settings
+import app_setup
+# Keep existing helper imports available to callers during the staged split.
+from app_discs import disc_kind, identify_disc, label_guess
+from app_reports import report_media_server
+from app_setup import rip_folder_in_library
+from app_settings import JOB_DEFAULTS, SECRETS, SETTINGS, CHOICES
 
 
 # --------------------------------------------------------------------------- alerts
 
-def _brrr_url(value: str) -> str:
-    """Accept only a shared or device webhook copied from the brrr app."""
-    url = value.strip()
-    if not re.fullmatch(r"https://api\.brrr\.now/v1/[A-Za-z0-9_-]+", url) or url.endswith("/send"):
-        raise ValueError("Paste the full webhook from the brrr app: https://api.brrr.now/v1/your-secret")
-    return url
-
 
 def notify(title: str, text: str) -> None:
-    """A desktop notification and optional ntfy/brrr pushes. Delivery runs in the background."""
-    cfg = _read_config()
-    if not cfg.get("notifications", True):
-        return
-
-    def run():
-        if TRAY and TRAY.notify(title, text):
-            pass
-        elif os.name == "nt":
-            esc = lambda x: str(x).replace("'", "''").replace("&", "and").replace("<", "").replace(">", "")
-            ps = (
-                "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;"
-                "$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
-                f"$t = $x.GetElementsByTagName('text'); $t.Item(0).AppendChild($x.CreateTextNode('{esc(title)}')) > $null;"
-                f"$t.Item(1).AppendChild($x.CreateTextNode('{esc(text)}')) > $null;"
-                "$n = [Windows.UI.Notifications.ToastNotification]::new($x);"
-                "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("
-                "'{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show($n)")
-            try:
-                import subprocess
-                subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=30,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            except Exception:
-                pass
-        elif sys.platform.startswith("linux"):
-            desktop.notify(title, text)
-        url = (cfg.get("phone_notify_url") or "").strip()
-        if url.startswith("https://"):
-            try:
-                req = urllib.request.Request(url, data=text.encode("utf-8"), method="POST",
-                                             headers={"Title": title.encode("ascii", "ignore").decode()})
-                urllib.request.urlopen(req, timeout=15).close()
-            except Exception:
-                pass
-        brrr = cfg.get("brrr_notify_url") or ""
-        if brrr:
-            try:
-                req = urllib.request.Request(_brrr_url(brrr), method="POST",
-                                             data=json.dumps({"title": title, "message": text}).encode("utf-8"),
-                                             headers={"Content-Type": "application/json"})
-                urllib.request.urlopen(req, timeout=15).close()
-            except Exception:
-                pass  # delivery is best effort; never log the secret webhook
-    threading.Thread(target=run, daemon=True).start()
+    app_notifications.notify(title, text, _read_config(), tray=lambda: TRAY)
 
 
 # --------------------------------------------------------------------------- before ripping
 
-def disc_kind(root: str) -> str:
-    """'dvd', 'bluray' or '4k' from the disc's folders (UHD discs use index.bdmv version 0300)."""
-    import discdb
-    try:
-        bdmv = discdb.disc_directory(root, "BDMV")
-        if bdmv:
-            idx = next((p for p in bdmv.iterdir() if p.name.lower() == "index.bdmv"), None)
-            if idx and idx.is_file():
-                with idx.open("rb") as f:
-                    return "4k" if f.read(8) == b"INDX0300" else "bluray"
-        if discdb.disc_directory(root, "VIDEO_TS"):
-            return "dvd"
-    except OSError:
-        pass
-    return ""
-
-
-def identify_disc(dev: str, label: str, cfg: dict) -> dict | None:
-    """What a disc is, before ripping it: from your catalog or TheDiscDB (by fingerprint), else
-    from a label you've filed before. {kind, title, year, tmdb_id, episodes: [(season, ep)], how}"""
-    import catalog
-    import discdb
-    root = discdb.mounted_root(dev)
-    fp = discdb.fingerprint(root) if root else None
-    h = (fp or {}).get("content_hash")
-    hashes = list(dict.fromkeys(filter(None, (h, (fp or {}).get("legacy_hash")))))
-    if hashes and catalog.DB_PATH.exists():
-        con = catalog.connect()
-        try:
-            row = None
-            for candidate in hashes:
-                row = con.execute("SELECT * FROM discs WHERE content_hash = ? ORDER BY filed_at DESC LIMIT 1", (candidate,)).fetchone()
-                if row is not None:
-                    break
-            if row:
-                eps = [(r["season"], e) for r in con.execute(
-                    "SELECT * FROM titles WHERE disc_id = ? AND kept = 1 AND role = 'episode'", (row["id"],))
-                    for e in range(r["episode"], (r["episode_last"] or r["episode"]) + 1) if r["episode"] is not None]
-                return {"kind": row["kind"], "title": row["title"], "year": row["year"], "tmdb_id": row["tmdb_id"],
-                        "episodes": eps, "how": "your catalog"}
-        finally:
-            con.close()
-    if h and cfg.get("use_thediscdb", True):
-        try:
-            for item in discdb._query(discdb.Q_HASH, {"h": h}, f"tdbhash:{h}"):
-                for rel in item.get("releases") or []:
-                    for d in rel.get("discs") or []:
-                        if (d.get("contentHash") or "").upper() != h:
-                            continue
-                        kind = "tv" if (item.get("type") or "").lower() in ("series", "tv", "show") else "movie"
-                        eps = [(int(t["season"]), int(t["episode"])) for t in d.get("titles") or []
-                               if (t.get("itemType") or "").lower() == "episode"
-                               and str(t.get("season")).isdigit() and str(t.get("episode")).isdigit()]
-                        return {"kind": kind, "title": item.get("title"), "year": str(item.get("year") or ""),
-                                "tmdb_id": str((item.get("externalids") or {}).get("tmdb") or ""),
-                                "episodes": eps, "how": "TheDiscDB"}
-        except Exception:
-            pass
-    prev = discdb.learned(label)
-    if prev and prev.get("kind") == "movie" and prev.get("tmdb_id"):
-        return {"kind": "movie", "title": prev.get("title"), "year": str(prev.get("year") or ""),
-                "tmdb_id": str(prev["tmdb_id"]), "episodes": [], "how": "a label you've filed before"}
-    return None
-
-
-def label_guess(label: str, tmdb) -> dict | None:
-    """Best TMDB guess from a disc label alone, just for the drive card's box art before the rip
-    ('GAME_OF_THRONES_S2_D1' -> Game of Thrones, season 2). Never used to skip or name anything."""
-    if not tmdb or not label:
-        return None
-    info = identify.parse_label(label)
-    query = info.get("query") or ""
-    m = re.search(r"\s((?:19|20)\d\d)$", query)  # 'Ghostbusters 2016': search the name, prefer that year
-    year = m.group(1) if m else ""
-    if m and len(query[:m.start()].strip()) >= 3:
-        query = query[:m.start()].strip()
-    if len(query) < 3:
-        return None
-    order = ("tv", "movie") if info.get("season") or info.get("episodes") else ("movie", "tv")
-    for kind in order:
-        found = tmdb.search(kind, query)[:5]
-        dated = lambda r: (r.get("release_date") if kind == "movie" else r.get("first_air_date")) or ""
-        found = [r for r in found if year and dated(r).startswith(year)][:1] or found[:1]
-        for r in found:
-            title = r.get("title") if kind == "movie" else r.get("name")
-            if not title or not r.get("id"):
-                continue
-            return {"kind": kind, "title": title, "tmdb_id": str(r["id"]),
-                    "year": identify.year_of(r.get("release_date") if kind == "movie" else r.get("first_air_date")),
-                    "season": (info.get("season") or 1) if kind == "tv" else None,
-                    "how": "its disc label (a guess until it's named)"}
-    return None
-
 
 def in_plex_already(dev: str, label: str, cfg: dict, ident: dict | None = None) -> str:
-    """A sentence saying Plex already has this disc in the same or better quality, else ''."""
-    import discdb
-    root = discdb.mounted_root(dev)
-    kind = disc_kind(root) if root else ""
-    ident = ident if ident is not None else identify_disc(dev, label, cfg)
-    if not ident or not kind:
-        return ""
-    full = {**identify.DEFAULTS, **cfg}
-    fmt = (full["tv_format_folders"] if ident["kind"] == "tv" else full["movie_format_folders"]).get(kind, "")
-    plan = {"kind": ident["kind"], "title": ident["title"], "year": ident["year"], "tmdb_id": ident["tmdb_id"],
-            "format": fmt, "items": []}
-    if ident["kind"] == "tv":
-        if not ident["episodes"]:
-            return ""
-        plan["items"] = [{"source": f"{s}x{e}", "role": "episode", "season": s, "episodes": [e]}
-                         for s, e in ident["episodes"]]
-    else:
-        plan["items"] = [{"source": "main", "role": "main", "name": ""}]
-    mine = identify.quality_rank(fmt, full)
-    root = identify.default_library(full, kind)  # the library a disc like this is filed into
-    copies = identify.library_copies(plan, review.library(root=root or None), full)
-    have = [max(c, key=lambda h: h["rank"]) for c in copies.values()]
-    if not mine or len(copies) < len(plan["items"]) or any(h["rank"] < mine for h in have):
-        return ""
-    best = max(have, key=lambda h: h["rank"])
-    what = f"{ident['title']}" + (f" ({ident['year']})" if ident.get("year") else "")
-    if ident["kind"] == "tv":
-        eps = sorted(ident["episodes"])
-        what += f" s{eps[0][0]:02d}e{eps[0][1]:02d}-e{eps[-1][1]:02d}"
-    return (f"Plex already has {what} as {best['format']}"
-            f"{' (better quality)' if best['rank'] > mine else ''}, so it wasn't ripped "
-            f"(recognised from {ident['how']}).")
+    return app_discs.in_plex_already(dev, label, cfg, ident, library=review.library)
 
 
 # --------------------------------------------------------------------------- ripping
@@ -881,49 +628,14 @@ def start_tray(url: str, use_window: bool) -> None:
             except Exception:
                 pass
     threading.Thread(target=keep_tip_fresh, daemon=True).start()
-_STATS: dict = {"t": 0.0, "filed": {}}
+
+
+PROGRESS = app_progress.ProgressService()
 
 
 def job_stats(waiting: int, ripping: int) -> dict:
-    """Progress through the whole job, free space, and discs that had read errors."""
-    import shutil
-    from pathlib import Path
     cfg = {**rip_all.DEFAULT_CONFIG, **identify.DEFAULTS, **JOB_DEFAULTS, **_read_config()}
-    root = Path(cfg["output_root"])
-    if time.time() - _STATS["t"] > 60:  # reading every filed plan is cheap, but not every 2 seconds
-        filed = {"discs": 0, "movies": 0, "tv": 0, "music": 0, "hours": 0.0, "today": 0}
-        today = time.strftime("%Y-%m-%d")
-        for pj in (root / "_Filed").glob("*/plan.json"):
-            try:
-                plan = json.loads(pj.read_text(encoding="utf-8"))
-            except Exception:
-                continue
-            if plan.get("status") != "filed":
-                continue
-            filed["discs"] += 1
-            kind = {"movie": "movies", "tv": "tv", "music": "music"}.get(plan.get("kind"), "movies")
-            filed[kind] += 1
-            filed["hours"] += sum(float(it.get("duration_seconds") or 0) for it in plan.get("items", [])
-                                  if it.get("action") == "move") / 3600
-            filed["today"] += str(plan.get("filed_at", "")).startswith(today)
-        filed["hours"] = round(filed["hours"], 1)
-        _STATS.update(t=time.time(), filed=filed)
-    space = []
-    others = [(x["name"], x["path"], 100.0) for x in identify.extra_libraries({**identify.DEFAULTS, **cfg})]
-    for name, path, need in (("Rip folder", cfg["output_root"], float(cfg.get("min_free_gb_rips") or 60)),
-                             ("Library", cfg["plex_library_root"], 100.0), *others):
-        try:
-            du = shutil.disk_usage(path)
-            space.append({"name": name, "path": path, "free_gb": round(du.free / 1e9), "total_gb": round(du.total / 1e9),
-                          "low": du.free / 1e9 < need})
-        except OSError:
-            space.append({"name": name, "path": path, "free_gb": None, "total_gb": None, "low": False})
-    try:
-        damaged = json.loads((root / rip_all.DAMAGED).read_text(encoding="utf-8"))[-20:][::-1]
-    except Exception:
-        damaged = []
-    return {**_STATS["filed"], "total": int(cfg.get("job_total_discs") or 0), "waiting": waiting,
-            "ripping": ripping, "space": space, "damaged": damaged}
+    return PROGRESS.job_stats(cfg, waiting, ripping)
 
 
 def dismiss_damaged(label: str) -> None:
@@ -934,224 +646,24 @@ def dismiss_damaged(label: str) -> None:
         p.write_text(json.dumps([r for r in rows if r.get("label") != label], indent=2), encoding="utf-8")
     except Exception:
         pass
-_RATE: dict[str, tuple[float, int, float]] = {}   # folder -> (time, bytes, bytes per second)
 
 
 def rips_in_progress(root) -> list[dict]:
-    """Every rip being written right now, from this app or any other Rip window.
-
-    Progress = bytes written so far / the sizes MakeMKV listed for the titles it's ripping."""
-    import re as _re
-    out, now = [], time.time()
-    try:
-        folders = [d for d in root.iterdir() if d.is_dir() and not d.name.startswith("_")
-                   and not (d / "disc_info.json").exists() and (d / "makemkv_info.txt").exists()]
-    except OSError:
-        return out
-    for d in folders:
-        try:
-            files = [f for f in d.iterdir() if f.suffix.lower() == ".mkv"]
-            done = sum(f.stat().st_size for f in files)
-            newest = max([f.stat().st_mtime for f in files] + [(d / "makemkv_info.txt").stat().st_mtime])
-            if now - newest > 600:  # nothing written for 10 min: not running (cancelled or crashed)
-                continue
-            info = (d / "makemkv_info.txt").read_text(encoding="utf-8", errors="replace")
-            total = sum(int(m) for m in _re.findall(r'^TINFO:\d+,11,0,"(\d+)"', info, _re.M))
-            n_titles = len(_re.findall(r'^TINFO:\d+,27,0,', info, _re.M))
-        except (OSError, ValueError):
-            continue
-        prev = _RATE.get(d.name)
-        rate = prev[2] if prev else 0.0
-        if prev and now - prev[0] >= 5:
-            inst = (done - prev[1]) / (now - prev[0])
-            rate = inst if not prev[2] else 0.7 * prev[2] + 0.3 * inst
-            _RATE[d.name] = (now, done, rate)
-        elif not prev:
-            _RATE[d.name] = (now, done, 0.0)
-        pct = min(99, int(100 * done / total)) if total else 0
-        eta = int((total - done) / rate) if rate > 0 and total > done else None
-        out.append({"folder": d.name, "label": d.name.rsplit("__", 1)[0], "pct": pct, "done": done,
-                    "total": total, "titles_done": len(files), "titles": n_titles,
-                    "mb_s": round(rate / 1e6, 1) if rate else 0, "eta_s": eta})
-    return out
-
-
-def rip_folder_in_library(rip: str, cfg: dict) -> str:
-    """The library folder the rip folder sits in (Plex would scan the raw rips), else ''."""
-    def norm(x: str) -> str:
-        return os.path.normcase(os.path.abspath(str(x).rstrip("\\/"))) if str(x or "").strip() else ""
-    r = norm(rip)
-    lib = str(cfg.get("plex_library_root") or "").strip()
-    places = [lib] + [str(cfg.get(k) or "") for k in ("movies_folder", "tv_folder") if identify.is_full_path(str(cfg.get(k) or ""))]
-    places += [x["path"] for x in identify.extra_libraries(cfg)]  # "Use multiple libraries"
-    for place in places:
-        q = norm(place)
-        if q and r and (r == q or r.startswith(q.rstrip("\\/") + os.sep)):
-            return place
-    return ""
+    return PROGRESS.rips_in_progress(root)
 
 
 def setup_check() -> list[dict]:
-    """What the app needs, whether it's there, and where to get it if not."""
-    import split
-    cfg = {**rip_all.DEFAULT_CONFIG, **identify.DEFAULTS, **_read_config()}
-    out = []
-    for key, name, what in (("output_root", "Rip folder", "where discs are ripped to before review"),
-                            ("plex_library_root", "Media library folder", "the folder holding your Movies and TV Shows folders")):
-        p = str(cfg.get(key) or "").strip()
-        ok = bool(p) and (os.path.isdir(p) or (key == "output_root" and os.path.isdir(os.path.dirname(p.rstrip("\\/")) or "")))
-        row = {"name": name, "ok": ok, "required": True, "link": "",
-               "detail": p if ok else (f"{p} doesn't exist (or isn't connected)" if p else f"not chosen yet: {what}")}
-        if key == "output_root" and p:
-            inside = rip_folder_in_library(p, cfg)
-            if inside:
-                row["warn"] = (f"This is inside your media library ({inside}), so Plex will pick up the raw rips "
-                               f"as extra movies. Choose a folder outside it, for example "
-                               f"{os.path.splitdrive(p)[0] or 'D:'}\\Ripped.")
-        out.append(row)
-    mk = rip_all.find_makemkv(cfg)
-    row = {"name": "MakeMKV", "ok": bool(mk), "detail": mk or "not installed: needed to rip discs",
-           "link": "" if mk else rip_all.MAKEMKV_URL, "required": True}
-    if mk and os.name == "nt":
-        chk = health.makemkv_check(mk)  # is its key still good?
-        if chk and chk.get("ok") is False:
-            row.update(ok=False, detail=chk["detail"], link=chk.get("link", ""))
-    out.append(row)
-    mm = split.tool(cfg, "mkvmerge")
-    bundled = bool(mm) and str(split.BUNDLED).lower() in mm.lower()
-    out.append({"name": "MKVToolNix", "ok": bool(mm),
-                "detail": (("bundled copy: " if bundled else "") + os.path.dirname(mm)) if mm else
-                          f"not found: needed to split episodes. Install it, or put the portable version in {split.BUNDLED}",
-                "link": "" if mm else split.MKVTOOLNIX_URL, "required": False})
-    key, shared = identify.own_tmdb_key(cfg), identify.shared_tmdb_url(cfg)
-    row = {"name": "TMDB key", "ok": bool(key or shared), "shared": bool(shared and not key),
-           "detail": "set" if key else "using Shelfrip's shared key" if shared else
-                     "not set: needed to name movies and episodes (add it in Settings)",
-           "link": "" if key or shared else "https://www.themoviedb.org/settings/api", "required": True}
-    if row["ok"]:
-        chk = health.tmdb_check(key, wait=8, base="" if key else shared)  # does it actually work?
-        if chk and chk.get("ok") is False:
-            row.update(ok=False, detail=chk["detail"], link="https://www.themoviedb.org/settings/api")
-        elif chk:
-            row["detail"] = chk["detail"]
-    out.append(row)
-    import music
-    cy = music.find_cyanrip(cfg)
-    out.append({"name": "cyanrip (music CDs)", "ok": bool(cy),
-                "detail": cy or "not found: install cyanrip and add it to PATH, or set its location in Settings.",
-                "link": "" if cy else music.CYANRIP_URL, "required": False})
-    mr = music.music_root(cfg)
-    out.append({"name": "Music library folder", "ok": mr.is_dir(),
-                "detail": str(mr) if mr.is_dir() else f"{mr} doesn't exist yet: it's created when you file your first CD. "
-                          "Then add it to Plex as a Music library.",
-                "link": "" if mr.is_dir() else "https://support.plex.tv/articles/200288926-creating-libraries/", "required": False})
-    import subcheck  # shown even with the subtitle check off, so its Settings box gets a found / not found mark
-    tess = subcheck.tesseract(cfg)
-    out.append({"name": "Tesseract OCR (subtitle check)", "ok": bool(tess),
-                "detail": tess or ("not found: needed to read Blu-ray and DVD picture subtitles for the subtitle check. " +
-                          ("Install it with: winget install UB-Mannheim.TesseractOCR" if os.name == "nt" else "Install your distribution's tesseract package.")),
-                "link": "" if tess else subcheck.TESSERACT_URL, "required": False})
-    if cfg.get("subtitle_check"):
-        if cfg.get("reference_subtitles"):
-            import refsubs
-            why = refsubs.OpenSubtitles(cfg, resolve_password=False).ready()
-            out.append({"name": "OpenSubtitles.com", "ok": not why, "detail": why or "credentials saved",
-                        "link": "https://www.opensubtitles.com/en/users/sign_up" if why else "", "required": False})
-    plex = bool(cfg.get("plex_url")) and bool(cfg.get("plex_token")) and "paste" not in str(cfg.get("plex_token")).lower()
-    out.append({"name": "Plex check", "ok": plex, "detail": "on" if plex else "off (optional: add the Plex address and token in Settings)",
-                "link": "" if plex else "https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/",
-                "required": False})
-    return out
+    return app_setup.setup_check({**rip_all.DEFAULT_CONFIG, **identify.DEFAULTS, **_read_config()})
 
 
 # --------------------------------------------------------------------------- library report
 
-REPORT: dict = {"state": "none"}
-
-
-def report_media_server(cfg: dict) -> dict:
-    """Only query an integration that belongs to the selected media server."""
-    if naming.server(cfg) != "plex":
-        return {"unsupported": True, "server_name": naming.server_name(cfg)}
-    import plex
-    try:
-        return plex.audit(cfg)
-    except Exception as exc:
-        return {"error": str(exc)}
+LIBRARY_REPORT = app_reports.LibraryReport()
+REPORT = LIBRARY_REPORT.state
 
 
 def build_report() -> None:
-    """Episode gaps, titles owned in several formats, and what Plex hasn't matched right."""
-    import re as _re
-    REPORT.clear()
-    REPORT.update(state="running", step="Reading the library folders")
-    try:
-        lib = review.library(refresh=True)
-        cfg = review.CFG
-        rank = lambda f: identify.quality_rank(f, cfg)
-        # --- movies in more than one format
-        movies: dict[str, list[dict]] = {}
-        for m in lib["movies"]:
-            key = f"tmdb-{m['id']}" if m["id_src"] == "tmdb" else f"{m['norm']}|{m['year']}"
-            movies.setdefault(key, []).append(m)
-        dup_movies = [{"title": v[0]["title"], "year": v[0]["year"],
-                       "formats": sorted({x["format_folder"] for x in v}, key=rank, reverse=True)}
-                      for v in movies.values() if len({x["format_folder"] for x in v}) > 1]
-        # --- shows: episodes per season, across format folders
-        shows: dict[str, dict] = {}
-        for sh in lib["shows"]:
-            key = f"tmdb-{sh['id']}" if sh["id_src"] == "tmdb" else sh["norm"]
-            e = shows.setdefault(key, {"title": sh["title"], "year": sh["year"], "id": sh["id"] if sh["id_src"] == "tmdb" else "",
-                                       "eps": {}, "formats": set()})
-            e["formats"].add(sh["format_folder"])
-            try:
-                files = [f for f in sh["folder"].rglob("*") if f.suffix.lower() in identify.VIDEO_EXT]
-            except OSError:
-                files = []
-            for f in files:
-                m = _re.search(r"s(\d{1,2})e(\d{1,3})(?:-e(\d{1,3}))?", f.name, _re.I)
-                if not m:
-                    continue
-                s_, a = int(m.group(1)), int(m.group(2))
-                for ep in range(a, int(m.group(3) or a) + 1):
-                    e["eps"].setdefault(s_, {}).setdefault(ep, set()).add(sh["format_folder"])
-        REPORT["step"] = "Checking episode counts on TMDB"
-        tv_rows = []
-        for n, e in enumerate(sorted(shows.values(), key=lambda x: x["title"].lower()), 1):
-            REPORT["step"] = f"Checking episode counts on TMDB ({n} of {len(shows)})"
-            counts = {}
-            if review.TMDB and e["id"]:
-                try:
-                    for se in review.TMDB.tv(int(e["id"])).get("seasons") or []:
-                        counts[se["season_number"]] = se.get("episode_count") or 0
-                except Exception:
-                    pass
-            seasons = []
-            for s_ in sorted(set(e["eps"]) | {k for k in counts if k > 0}):
-                have = e["eps"].get(s_, {})
-                nums = sorted(have)
-                missing = [x for x in range(nums[0], nums[-1] + 1) if x not in have] if nums else []
-                total = counts.get(s_)
-                if total and nums and nums[0] == 1 and nums[-1] < total:   # numbered 1..N in TMDB
-                    missing += list(range(nums[-1] + 1, total + 1))
-                elif total and not nums:
-                    missing = None   # whole season missing
-                if s_ == 0:
-                    missing = []  # specials are rarely all on disc; don't list gaps
-                multi = sorted(x for x, f in have.items() if len(f) > 1)
-                if s_ == 0 and not nums:
-                    continue
-                if missing or missing is None or multi:
-                    seasons.append({"season": s_, "have": len(nums), "total": total, "missing": missing, "multi": multi})
-            if seasons or len(e["formats"]) > 1:
-                tv_rows.append({"title": e["title"], "year": e["year"], "formats": sorted(e["formats"], key=rank, reverse=True),
-                                "seasons": seasons})
-        REPORT["step"] = "Checking the media-server integration"
-        audit = report_media_server(cfg)
-        REPORT.update(state="done", built=time.strftime("%Y-%m-%d %H:%M"), dup_movies=dup_movies, tv=tv_rows,
-                      plex=audit, counts={"movies": len(movies), "shows": len(shows)})
-    except Exception as exc:
-        REPORT.update(state="error", error=str(exc))
+    LIBRARY_REPORT.build(library=review.library, cfg=review.CFG, tmdb=review.TMDB)
 
 
 # --------------------------------------------------------------------------- updates
@@ -1303,32 +815,7 @@ def check_update() -> None:
 # --------------------------------------------------------------------------- settings
 
 def _read_config(strict: bool = False) -> dict:
-    """The saved settings as a dict ({} when there are none yet).
-
-    With strict=True (used before saving) a settings file that exists but can't be read raises
-    instead of returning {}, so a locked or half-written file never gets overwritten with only
-    the one value being saved (which would wipe the TMDB key, folders and everything else).
-    A file that is there but isn't valid JSON is copied to config.broken.json first.
-    """
-    path = identify.CONFIG_PATH
-    try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-        return data if isinstance(data, dict) else {}
-    except FileNotFoundError:
-        return {}
-    except ValueError:
-        if strict:
-            try:
-                import shutil
-                shutil.copy2(path, path.with_name("config.broken.json"))
-            except OSError as e:
-                raise ValueError(f"Your settings file couldn't be read ({e}). Close anything that has it open and try again.")
-            return {}  # kept a copy; start from defaults rather than refusing forever
-        return {}
-    except OSError as e:
-        if strict:
-            raise ValueError(f"Your settings file couldn't be read ({e}). Close anything that has it open and try again.")
-        return {}
+    return app_settings.read_config(strict)
 
 
 def settings_view() -> dict:
@@ -1408,95 +895,11 @@ def save_settings(values: dict) -> None:
 
 
 def _clean_libraries(v, main: str) -> list[dict]:
-    """The "Other libraries" list from the Settings page, checked: [{"name", "path", "formats"}].
-    A row still being filled in (no folder yet) is kept so it isn't lost while you type."""
-    if not isinstance(v, list):
-        raise ValueError("Couldn't read that list of libraries.")
-    out = []
-    for x in v[:20]:
-        if not isinstance(x, dict):
-            continue
-        path = str(x.get("path") or "").strip().strip('"')
-        if path and not identify.is_full_path(path):
-            raise ValueError(f"{path} isn't a full folder path. Pick the folder with Browse.")
-        if path and identify._same_dir(path, main):
-            raise ValueError("That's your main media library already. Pick the other library's folder.")
-        out.append({"name": str(x.get("name") or "").strip()[:60], "path": path,
-                    "formats": [f for f in identify.DISC_FORMATS if f in (x.get("formats") or [])]})
-    return out
+    return app_settings.clean_libraries(v, main)
 
 
 def _save_settings(values: dict) -> None:
-    raw = _read_config(strict=True)
-    previous_password = raw.get("opensubtitles_password") or ""
-    password_changed = False
-    if values.get("setup_done"):
-        raw["setup_done"] = True
-    if "setup_step" in values:  # which first-time setup screen you were on, so quitting halfway resumes there
-        try:
-            raw["setup_step"] = max(0, min(20, int(values["setup_step"])))
-        except (TypeError, ValueError):
-            pass
-    kinds = {k: kind for k, _, kind in SETTINGS}
-    for key, v in values.items():
-        kind = kinds.get(key)
-        if not kind:
-            continue
-        if kind == "secret":
-            if isinstance(v, str) and v.strip():  # empty = keep the current key
-                if key == "brrr_notify_url":
-                    v = _brrr_url(v)
-                raw[key] = v if key == "opensubtitles_password" else v.strip()
-                if key == "opensubtitles_password":
-                    password_changed = True
-            elif v is None:
-                raw[key] = ""
-                if key == "opensubtitles_password":
-                    password_changed = True
-            continue
-        if key == "support_language" and v and not re.fullmatch(r"[a-z]{2}(?:-[A-Z]{2})?", str(v).strip()):
-            raise ValueError("Use a metadata language such as en, ja or en-US.")
-        if key == "support_subtitle_language" and v:
-            import refsubs
-            if str(v).strip().lower() not in refsubs.LANG:
-                raise ValueError("Use a supported three-letter subtitle language, such as eng or jpn.")
-        if kind == "libraries":
-            v = _clean_libraries(v, str(values.get("plex_library_root", raw.get("plex_library_root")) or ""))
-            raw[key] = v
-            continue
-        if kind == "number":
-            try:
-                v = int(v)
-            except (TypeError, ValueError):
-                continue
-        elif kind == "bool":
-            v = bool(v)
-        elif kind == "select":
-            v = str(v)
-            if v not in {c["value"] for c in CHOICES.get(key, [])}:
-                continue
-        else:
-            v = str(v).strip()
-        if key in ("movies_folder", "tv_folder") and v:
-            lib = str(values.get("plex_library_root", raw.get("plex_library_root")) or "").strip()
-            rel = identify.clean_lib_dir(v, lib)
-            if not rel:
-                raise ValueError("That isn't a folder Shelfrip can use. Pick one with Browse.")
-            v = rel
-        raw[key] = v
-    if password_changed and raw.get("opensubtitles_password"):
-        import refsubs
-        raw["opensubtitles_password"] = refsubs.protect(raw["opensubtitles_password"])
-    try:
-        paths.write_config(raw)
-    except OSError as e:
-        if password_changed and sys.platform.startswith("linux"):
-            import linux_keyring
-            linux_keyring.cleanup(raw.get("opensubtitles_password") or "")
-        raise ValueError(f"Couldn't save settings ({e}). Another program may have config.json open: try again in a moment.")
-    if password_changed and sys.platform.startswith("linux"):
-        import linux_keyring
-        linux_keyring.cleanup(previous_password)
+    app_settings.save_values(values)
 
 
 # --------------------------------------------------------------------------- web

@@ -34,7 +34,13 @@ A quick map of the code:
 
 | File | What it does |
 |---|---|
-| `app.py` | The local web server behind the window, and the API the page calls |
+| `app.py` | Application startup, drive orchestration, desktop lifecycle and the local HTTP API |
+| `app_settings.py` | Settings schema, validation and persistence |
+| `app_notifications.py` | Desktop and phone notification delivery |
+| `app_discs.py` | Disc identification before ripping and library ownership checks |
+| `app_progress.py` | Filed totals, free space and active rip progress |
+| `app_setup.py` | Installation and library-folder readiness checks |
+| `app_reports.py` | Library completeness, duplicate formats and media-server reports |
 | `rip_all.py` | Finds drives and runs MakeMKV |
 | `identify.py` | Works out what's on a disc: movie or TV, which titles are episodes or extras |
 | `extras.py`, `discdb.py`, `crosscheck.py` | Naming extras, recognising known discs, and second opinions from other databases |
@@ -48,6 +54,16 @@ A quick map of the code:
 | `health.py`, `tidy.py` | Spotting problems early, and keeping the rip folder clean |
 | `desktop.py`, `launcher.py` | The window, the tray icon and the Windows bits |
 | `review.html` | The whole interface |
+
+The `app_*` services do not import `app` or `review`. The application supplies configuration,
+library lookups and desktop callbacks where needed. Progress caches and library-report state
+belong to service instances created by `app.py`; HTTP handlers use those same instances.
+Settings writes remain inside the application's configuration lock, followed by reloading
+Review and waking the ripper. Small forwarding functions in `app.py` retain existing callers
+while orchestration and HTTP routing are still there.
+
+When adding a runtime module, include it in both `build_installer.py` and `build_linux.py`.
+The service tests build and import an isolated Linux archive to catch missing bundled modules.
 
 Before a pull request:
 
