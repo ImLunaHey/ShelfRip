@@ -39,6 +39,7 @@ import tidy
 import progress  # noqa: F401  (bundled into the exe)
 import trouble
 import identify
+import library_browser
 import naming
 import paths
 import review
@@ -1102,6 +1103,7 @@ def setup_check() -> list[dict]:
 # --------------------------------------------------------------------------- library report
 
 REPORT: dict = {"state": "none"}
+LIBRARY = library_browser.Inventory()
 
 
 def report_expected_episodes(tmdb, tid: str, today=None) -> tuple[dict, list[str]]:
@@ -1593,6 +1595,15 @@ class Handler(review.Handler):
                 return self.send(200, settings_view())
             if u.path == "/api/report":
                 return self.send(200, REPORT)
+            if u.path == "/api/library":
+                query = urllib.parse.parse_qs(u.query)
+                value = lambda key, default="": query.get(key, [default])[0]
+                try:
+                    return self.send(200, LIBRARY.view(query=value("q"), kind=value("kind"),
+                        offset=int(value("offset", "0")), item_id=value("id"),
+                        file_offset=int(value("file_offset", "0"))))
+                except ValueError as exc:
+                    return self.send(400, {"error": str(exc)})
             if u.path == "/api/supporting":
                 return self.send(200, supporting.snapshot())
             if u.path == "/api/version":
@@ -1660,7 +1671,11 @@ class Handler(review.Handler):
                 return self.send(200, settings_view())
             except (OSError, ValueError) as exc:
                 return self.send(400, {"error": str(exc)})
+        if u.path == "/api/library":
+            LIBRARY.start({**identify.DEFAULTS, **_read_config()})
+            return self.send(200, LIBRARY.view())
         if u.path == "/api/report":
+            LIBRARY.start({**identify.DEFAULTS, **_read_config()})
             if REPORT.get("state") != "running":
                 threading.Thread(target=build_report, daemon=True).start()
                 REPORT.update(state="running", step="Starting")
