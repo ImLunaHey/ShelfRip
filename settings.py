@@ -9,13 +9,14 @@ import re
 import sys
 
 import identify
+import track_selection
 import naming
 import paths
 import supporting
 from notifications import brrr_url
 
 
-JOB_DEFAULTS = {"auto_file": True, "auto_file_minutes": 15, "audio_language": "eng", "subtitle_language": "",
+JOB_DEFAULTS = {**track_selection.DEFAULTS, "choose_tracks": False, "auto_file": True, "auto_file_minutes": 15, "audio_language": "eng", "subtitle_language": "",
                 "forced_subtitles": True, "retry_failed_titles": True, "job_total_discs": 0,
                 "min_free_gb_rips": 60, "app_window": True, "tray_icon": True, "sounds": True,
                 "skip_clutter": True, "skip_duplicate_features": False, "choose_titles": False,
@@ -81,6 +82,14 @@ SETTINGS = [  # (key, label, kind)
     ("retry_failed_titles", "Retry titles that hit read errors once", "bool"),
     ("offer_error_reports", "When something fails, offer to send an error report", "bool"),
     ("skip_duplicate_features", "Rip each movie or episode only once (no duplicate copies, scene-by-scene titles or TV Play Alls)", "bool"),
+    ("choose_tracks", "Review audio/subtitle preferences before each rip", "bool"),
+    ("track_filter_enabled", "Filter audio and subtitle tracks", "bool"),
+    ("keep_audio_languages", "Audio languages to keep (empty = all)", "text"),
+    ("keep_subtitle_languages", "Subtitle languages to keep (empty = all; none = no full subtitles)", "text"),
+    ("keep_forced_tracks", "Always keep known forced subtitles in all languages", "bool"),
+    ("keep_commentary_tracks", "Keep commentary audio", "bool"),
+    ("keep_description_tracks", "Keep audio description", "bool"),
+    ("keep_sdh_tracks", "Keep SDH subtitles", "bool"),
     ("choose_titles", "Let me choose the titles before each rip starts", "bool"),
     ("job_total_discs", "Discs you plan to rip, for a progress bar (0 = no goal)", "number"),
     ("min_free_gb_rips", "Don't start a rip with less than this free in the rip folder (GB)", "number"),
@@ -165,6 +174,8 @@ def clean_libraries(v, main: str) -> list[dict]:
 
 def save_values(values: dict) -> None:
     raw = read_config(strict=True)
+    if any(k in values for k in track_selection.DEFAULTS):
+        track_selection.preferences({**raw, **values})
     previous_password = raw.get("opensubtitles_password") or ""
     password_changed = False
     if values.get("setup_done"):

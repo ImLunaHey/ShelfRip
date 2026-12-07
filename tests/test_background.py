@@ -1,4 +1,5 @@
 """Real detached application lifecycle, with no drives, user data or desktop."""
+import http.client
 import json
 import os
 import socket
@@ -132,7 +133,7 @@ class Background(unittest.TestCase):
                     try:
                         if request("/api/drives")["boot"] != boot:
                             break
-                    except OSError:
+                    except (OSError, http.client.HTTPException):
                         pass
                     time.sleep(0.05)
                 else:
@@ -145,6 +146,8 @@ class Background(unittest.TestCase):
                         request("/api/version")
                     except OSError:
                         break
+                    except http.client.HTTPException:
+                        pass  # An interrupted response is not proof the listener has closed.
                     time.sleep(0.05)
                 else:
                     self.fail("Detached instance did not quit")
@@ -152,7 +155,7 @@ class Background(unittest.TestCase):
             finally:
                 try:
                     request("/api/quit", True)
-                except OSError:
+                except (OSError, http.client.HTTPException):
                     pass
 
 
