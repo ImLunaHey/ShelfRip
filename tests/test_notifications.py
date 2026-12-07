@@ -25,7 +25,7 @@ class Notifications(unittest.TestCase):
     def send(self, cfg, title="Rip finished", message="Ready for review", error=None):
         """Capture the worker, then run it deterministically with desktop/HTTP mocked."""
         with patch.object(app, "_read_config", return_value=cfg), \
-                patch.object(app, "TRAY", Mock()), \
+                patch.object(app.RUNTIME, "tray", Mock()), \
                 patch.object(app.threading, "Thread") as thread, \
                 patch.object(app.urllib.request, "urlopen") as request:
             if error:
@@ -98,7 +98,7 @@ class Notifications(unittest.TestCase):
             return Mock()
 
         with patch.object(app, "_read_config", return_value={"brrr_notify_url": WEBHOOK}), \
-                patch.object(app, "TRAY", Mock()), \
+                patch.object(app.RUNTIME, "tray", Mock()), \
                 patch.object(app.urllib.request, "urlopen", side_effect=blocked_request):
             try:
                 app.notify("Finished", "Review now")

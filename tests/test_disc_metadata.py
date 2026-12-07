@@ -14,7 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import discs
 TMP = discs.setup_env({})
-import app
+import disc_lookup
 import discdb
 import linux_support as linux
 import rip_all
@@ -120,7 +120,7 @@ class Fingerprints(unittest.TestCase):
         dvd.mkdir()
         (dvd / "VIDEO_TS.IFO").write_bytes(b"abc")
         self.assertEqual(discdb.fingerprint(str(self.root))["layout"], "dvd")
-        self.assertEqual(app.disc_kind(str(self.root)), "dvd")
+        self.assertEqual(disc_lookup.disc_kind(str(self.root)), "dvd")
         self.assertIsNone(discdb.fingerprint(str(self.root / "missing")))
         with patch.object(Path, "iterdir", side_effect=PermissionError()):
             self.assertIsNone(discdb.fingerprint(str(self.root)))
@@ -129,7 +129,7 @@ class Fingerprints(unittest.TestCase):
         bdmv = self.root / "bdmv"
         bdmv.mkdir()
         (bdmv / "INDEX.BDMV").write_bytes(b"INDX0300")
-        self.assertEqual(app.disc_kind(str(self.root)), "4k")
+        self.assertEqual(disc_lookup.disc_kind(str(self.root)), "4k")
         self.assertEqual(discdb.mounted_root("D:"), "D:\\")
 
     def test_linux_prerip_identification_uses_mounted_hash(self):
@@ -141,7 +141,7 @@ class Fingerprints(unittest.TestCase):
                  "releases": [{"discs": [{"contentHash": fingerprint["content_hash"], "titles": []}]}]}
         with patch.object(discdb, "mounted_root", return_value=str(self.root)) as root, \
                 patch.object(discdb, "_query", return_value=[match]) as query:
-            identified = app.identify_disc("/dev/sr0", "EXAMPLE", {"use_thediscdb": True})
+            identified = disc_lookup.identify_disc("/dev/sr0", "EXAMPLE", {"use_thediscdb": True})
         root.assert_called_once_with("/dev/sr0")
         self.assertEqual(identified["title"], "Example")
         self.assertEqual(query.call_args.args[1], {"h": fingerprint["content_hash"]})
