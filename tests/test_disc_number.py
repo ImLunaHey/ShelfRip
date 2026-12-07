@@ -18,6 +18,7 @@ TMP = discs.setup_env({})
 import app
 import identify
 import review
+import trouble
 
 
 class DiscNumbers(unittest.TestCase):
@@ -96,16 +97,17 @@ class DiscNumbers(unittest.TestCase):
         ripper.drives = [{'device':'fixture-drive','loaded':True,'disc_label':'Naruto_D2'}]
         ripper.busy = {}; ripper.finished = {}; ripper.match = {}; ripper.auto = False; ripper.error = ''
         ripper.rip_request = {}
+        ripper.review = review
+        ripper.setup_check = lambda: []
+        ripper.rips_in_progress = lambda root: []
+        ripper.job_stats = lambda waiting, ripping: {}
+        ripper.leftovers = {"t":time.time(),"n":0,"gui":False}
         plan = {**self.plan,'folder':self.folder.name,'disc_number':4,
                 'disc_number_source':'user','disc_number_confirmed':True}
         with ExitStack() as stack:
             plans = stack.enter_context(patch.object(review,'list_plans',return_value=[plan]))
             stack.enter_context(patch.object(review,'filing_status',return_value=None))
-            stack.enter_context(patch.object(app,'setup_check',return_value=[]))
-            stack.enter_context(patch.object(app,'rips_in_progress',return_value=[]))
-            stack.enter_context(patch.object(app,'job_stats',return_value={}))
-            stack.enter_context(patch.object(app,'_LEFT',{'t':time.time(),'n':0,'gui':False}))
-            stack.enter_context(patch.object(app.trouble,'pending',return_value=[]))
+            stack.enter_context(patch.object(trouble,'pending',return_value=[]))
             state = ripper.state()['drives'][0]
             self.assertEqual(state['disc_number'],4)
             self.assertTrue(state['disc_number_confirmed'])
