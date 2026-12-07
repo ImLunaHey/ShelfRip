@@ -47,7 +47,7 @@ def notify(title: str, text: str, cfg: dict, *, tray) -> None:
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             except Exception:
                 pass
-        elif sys.platform.startswith("linux"):
+        elif sys.platform.startswith("linux") or sys.platform == "darwin":
             desktop.notify(title, text)
         url = (cfg.get("phone_notify_url") or "").strip()
         if url.startswith("https://"):

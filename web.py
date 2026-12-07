@@ -12,6 +12,7 @@ import threading
 import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
+from socketserver import TCPServer
 
 import desktop
 from desktop_lifecycle import Lifecycle
@@ -229,7 +230,7 @@ def make_handler(services: WebServices):
                 if os.name == "nt":
                     import subprocess
                     subprocess.Popen(["explorer", "/select,", str(dst)])
-                elif sys.platform.startswith("linux"):
+                elif sys.platform.startswith("linux") or sys.platform == "darwin":
                     try:
                         desktop.open_file(dst.parent)
                     except OSError:
@@ -326,7 +327,9 @@ class Server(ThreadingHTTPServer):
     def server_bind(self):
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
+        # Avoid HTTPServer's hostname lookup: this server only binds to loopback.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def _is_shelfrip(port: int) -> bool:

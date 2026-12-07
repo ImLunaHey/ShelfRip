@@ -117,14 +117,15 @@ class Lifecycle:
         import subprocess
         if not self._confirm_exit(ask):
             return
-        if sys.platform.startswith("linux"):
+        if sys.platform.startswith("linux") or sys.platform == "darwin":
             if not self.exit_lock.acquire(blocking=False):
                 return
             self.stop_work()
             if self.tray:
                 self.tray.remove()
-            import linux_window
-            linux_window.close()
+            if sys.platform.startswith("linux"):
+                import linux_window
+                linux_window.close()
             # exec preserves the process ID and environment, closes non-inheritable
             # sockets and resets all worker threads. No helper can race the old server.
             command = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(entry or self.entry)]
@@ -165,7 +166,7 @@ class Lifecycle:
             desktop.show_console(shown["console"])
 
         def tray_action(action):
-            if sys.platform.startswith("linux") and not self._confirm_exit(True):
+            if (sys.platform.startswith("linux") or sys.platform == "darwin") and not self._confirm_exit(True):
                 desktop.open_window(url, use_window)
                 desktop.notify("Shelfrip is still working", "Use Restart or Quit on the page to confirm stopping active jobs.")
                 return

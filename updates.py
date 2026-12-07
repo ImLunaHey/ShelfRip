@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sys
 import threading
@@ -45,7 +46,7 @@ def check_update(cfg: dict, state: dict) -> None:
                         state.update(installer=url, size=int(a.get("size") or 0), digest=a["digest"],
                                       can_install=installed_copy())
                     continue
-                if _re.search(r"setup.*\.exe$", str(a.get("name") or ""), _re.I) and home.startswith("https://github.com/") and \
+                if os.name == "nt" and _re.search(r"setup.*\.exe$", str(a.get("name") or ""), _re.I) and home.startswith("https://github.com/") and \
                         url.lower().startswith(home + "/releases/download/"):
                     state.update(installer=url, size=int(a.get("size") or 0), can_install=installed_copy())
     except Exception:

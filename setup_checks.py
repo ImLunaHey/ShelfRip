@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 
 import health
 import identify
@@ -80,7 +81,9 @@ def setup_check(cfg: dict) -> list[dict]:
     tess = subcheck.tesseract(cfg)
     out.append({"name": "Tesseract OCR (subtitle check)", "ok": bool(tess),
                 "detail": tess or ("not found: needed to read Blu-ray and DVD picture subtitles for the subtitle check. " +
-                          ("Install it with: winget install UB-Mannheim.TesseractOCR" if os.name == "nt" else "Install your distribution's tesseract package.")),
+                          ("Install it with: winget install UB-Mannheim.TesseractOCR" if os.name == "nt" else
+                           "Install Tesseract for macOS and put it on PATH." if sys.platform == "darwin" else
+                           "Install your distribution's tesseract package.")),
                 "link": "" if tess else subcheck.TESSERACT_URL, "required": False})
     if cfg.get("subtitle_check"):
         if cfg.get("reference_subtitles"):

@@ -41,7 +41,8 @@ class WebServices(unittest.TestCase):
 
     def test_server_routes_stop_request_to_its_lifecycle(self):
         lifecycle = SimpleNamespace(stop_requested=False, quit_app=Mock())
-        server = web.Server(('127.0.0.1', 0), web.make_handler(self.services('test')), lifecycle)
+        with patch.object(web.socket, 'getfqdn', side_effect=AssertionError('loopback bind must not resolve DNS')):
+            server = web.Server(('127.0.0.1', 0), web.make_handler(self.services('test')), lifecycle)
         try:
             server.service_actions()
             lifecycle.quit_app.assert_not_called()
@@ -58,6 +59,7 @@ class WebServices(unittest.TestCase):
         state = {}
         with patch.object(updates.paths, 'UPDATE_REPO', 'Shelfrip/ShelfRip'), \
                 patch.object(updates.sys, 'platform', 'win32'), \
+                patch.object(updates.os, 'name', 'nt'), \
                 patch.object(updates, 'installed_copy', return_value=True), \
                 patch.object(updates.urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(release).encode())) as fetch:
             updates.check_update({}, state)
@@ -69,16 +71,20 @@ class WebServices(unittest.TestCase):
     def test_restart_executes_application_entry_on_same_port(self):
         import linux_window
         entry = TMP / 'app.py'
-        lifecycle = desktop_lifecycle.Lifecycle(SimpleNamespace(PORT=8769), entry)
-        with patch.object(lifecycle, '_confirm_exit', return_value=True), \
-                patch.object(lifecycle, 'stop_work') as stop, \
-                patch.object(desktop_lifecycle.sys, 'platform', 'linux'), \
-                patch.object(desktop_lifecycle.sys, 'argv', [str(entry), '--background', '--port=8765']), \
-                patch.object(desktop_lifecycle.os, 'execv') as execute, \
-                patch.object(linux_window, 'close'):
-            lifecycle.restart_app()
-        stop.assert_called_once()
-        self.assertEqual(execute.call_args.args[1], [sys.executable, str(entry), '--background', '--port=8769'])
+        for platform in ('linux', 'darwin'):
+            with self.subTest(platform=platform):
+                lifecycle = desktop_lifecycle.Lifecycle(SimpleNamespace(PORT=8769), entry)
+                with patch.object(lifecycle, '_confirm_exit', return_value=True), \
+                        patch.object(lifecycle, 'stop_work') as stop, \
+                        patch.object(desktop_lifecycle.sys, 'platform', platform), \
+                        patch.object(desktop_lifecycle.sys, 'argv', [str(entry), '--background', '--port=8765']), \
+                        patch.object(desktop_lifecycle.os, 'execv') as execute, \
+                        patch.object(lifecycle, 'quit_app', side_effect=AssertionError('restart must exec')), \
+                        patch.object(linux_window, 'close') as close:
+                    lifecycle.restart_app()
+                stop.assert_called_once()
+                self.assertEqual(execute.call_args.args[1], [sys.executable, str(entry), '--background', '--port=8769'])
+                self.assertEqual(close.call_count, 1 if platform == 'linux' else 0)
 
 
 if __name__ == '__main__':

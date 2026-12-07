@@ -134,8 +134,8 @@ def open_server():
 
 def main() -> None:
     if "--detach" in sys.argv or "--desktop-launch" in sys.argv:
-        if not sys.platform.startswith("linux"):
-            raise SystemExit("--detach is supported on Linux.")
+        if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+            raise SystemExit("--detach is supported on Linux and macOS.")
         import background
         args = [a for a in sys.argv[1:] if a not in ("--detach", "--background", "--desktop-launch")]
         if "--desktop-launch" in sys.argv and "--background" not in sys.argv:
@@ -150,7 +150,7 @@ def main() -> None:
             if not 1 <= port <= 65515:
                 raise SystemExit("Port must be between 1 and 65515.")
             review.PORT = port
-    if sys.platform.startswith("linux"):
+    if sys.platform.startswith("linux") or sys.platform == "darwin":
         # The server loop performs cleanup outside the signal handler. Even
         # starting a thread here could acquire a lock held by interrupted code.
         def stop_signal(*_):
@@ -167,14 +167,14 @@ def main() -> None:
     if srv is None:
         print("Shelfrip is already running. Opening it.")
         if "--background" not in sys.argv or "--open-window" in sys.argv:
-            if sys.platform.startswith("linux"):
+            if sys.platform.startswith("linux") or sys.platform == "darwin":
                 data = json.dumps({"startup_id": os.environ.get("XDG_ACTIVATION_TOKEN") or os.environ.get("DESKTOP_STARTUP_ID", "")}).encode()
                 with urllib.request.urlopen(urllib.request.Request(url + "api/open", data=data,
                     headers={"Content-Type": "application/json"}), timeout=5) as response:
                     response.read()
             else:
                 desktop.open_window(url, use_window)
-        if sys.platform.startswith("linux"):
+        if sys.platform.startswith("linux") or sys.platform == "darwin":
             import background
             background.ready(port, existing=True)
         return
@@ -202,7 +202,7 @@ def main() -> None:
         RUNTIME.start_tray(url, use_window)  # with no console window, the tray icon is the way to quit
     if "--background" not in sys.argv or "--open-window" in sys.argv:
         threading.Timer(0.8, lambda: desktop.open_window(url, use_window)).start()
-    if sys.platform.startswith("linux"):
+    if sys.platform.startswith("linux") or sys.platform == "darwin":
         import background
         background.ready(port)
     try:

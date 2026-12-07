@@ -217,13 +217,19 @@ def save_values(values: dict) -> None:
     try:
         paths.write_config(raw)
     except OSError as e:
-        if password_changed and sys.platform.startswith("linux"):
-            import linux_keyring
-            linux_keyring.cleanup(raw.get("opensubtitles_password") or "")
+        if password_changed and (sys.platform.startswith("linux") or sys.platform == "darwin"):
+            if sys.platform == "darwin":
+                import macos_keyring as keyring
+            else:
+                import linux_keyring as keyring
+            keyring.cleanup(raw.get("opensubtitles_password") or "")
         raise ValueError(f"Couldn't save settings ({e}). Another program may have config.json open: try again in a moment.")
-    if password_changed and sys.platform.startswith("linux"):
-        import linux_keyring
-        linux_keyring.cleanup(previous_password)
+    if password_changed and (sys.platform.startswith("linux") or sys.platform == "darwin"):
+        if sys.platform == "darwin":
+            import macos_keyring as keyring
+        else:
+            import linux_keyring as keyring
+        keyring.cleanup(previous_password)
 
 
 def settings_view(raw: dict, *, setup_check, update: dict, tray, desktop_status: dict) -> dict:
@@ -267,6 +273,9 @@ def settings_view(raw: dict, *, setup_check, update: dict, tray, desktop_status:
             mr = str(music.music_root(merged))
             row["placeholder"] = f"{mr} ({'found in your library' if os.path.isdir(mr) else 'made when the first CD is filed'})"
     password_storage = {}
+    if sys.platform == "darwin":
+        import macos_keyring
+        password_storage = macos_keyring.status()
     if sys.platform.startswith("linux"):
         import linux_keyring
         password_storage = linux_keyring.status()
