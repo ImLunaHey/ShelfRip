@@ -227,9 +227,11 @@ class Providers(unittest.TestCase):
 
     def test_http_preferences_and_tmdb_preview_do_not_replace_saved_plan(self):
         folder=self.root/'rip'/'DISC';folder.mkdir(parents=True)
-        original=plan();before=json.dumps(original);(folder/'plan.json').write_text(before)
+        original=plan();original.update(disc_number=4,disc_number_source='user',disc_number_confirmed=True)
+        before=json.dumps(original);(folder/'plan.json').write_text(before)
         rebuilt=copy.deepcopy(original);rebuilt.update(title='Correct show',tmdb_id='99');rebuilt['items'][0]['name']='Correct s01e01'
         rebuilt['items'][0]['audio']=[{'name':'Generated track name'}]
+        for key in ('disc_number','disc_number_source','disc_number_confirmed'): rebuilt.pop(key)
         server=ThreadingHTTPServer(('127.0.0.1',0),app.Handler)
         worker=threading.Thread(target=lambda:server.serve_forever(poll_interval=0.01),daemon=True);worker.start()
         try:
@@ -255,6 +257,9 @@ class Providers(unittest.TestCase):
                 self.assertEqual((folder/'plan.json').read_text(),before)
                 self.assertEqual(result['plan']['items'][0]['audio'],original['items'][0]['audio'])
                 self.assertEqual(result['plan']['items'][0]['name'],'Correct s01e01')
+                self.assertEqual(result['plan']['disc_number'],4)
+                self.assertEqual(result['plan']['disc_number_source'],'user')
+                self.assertTrue(result['plan']['disc_number_confirmed'])
                 self.assertEqual(request('POST','/api/providers/forget',{'key':'naruto'})[0],200)
                 self.assertEqual(request('GET','/api/providers/preferences')[1]['preferences'],[])
         finally:
