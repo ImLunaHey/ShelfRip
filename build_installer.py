@@ -34,7 +34,7 @@ MODULES = ["app", "web", "desktop_lifecycle", "updates", "diagnostics", "disc_lo
            "review", "identify", "library_browser", "anidb", "rip_all", "split", "music", "plex", "extras", "discdb",
            "catalog", "crosscheck", "naming", "paths", "community", "desktop", "progress", "health", "tidy", "dupes", "trouble", "importer", "ripfiles",
            "subcheck", "epmatch", "refsubs", "handbrake", "processes", "background", "supporting",
-           "linux_support", "linux_tray", "linux_keyring", "linux_window", "linux_install", "linux_update",
+           "track_selection", "linux_support", "linux_tray", "linux_keyring", "linux_window", "linux_install", "linux_update",
            "macos_desktop", "macos_keyring", "macos_native", "macos_support"]
 PORTABLE_NOTE = ("This file makes Shelfrip portable: it keeps your settings, shelf and disc database in this\r\n"
                  "folder instead of %APPDATA%\\Shelfrip. Delete it to use the same settings as an installed Shelfrip.\r\n")
