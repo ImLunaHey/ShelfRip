@@ -78,6 +78,7 @@ DEFAULTS = {
     "handbrake_keep_tracks": True,  # every audio and subtitle track, not just the ones the preset picks
     # Put each format in its own folder (Movies\Blu-Ray\Title ...)? Off: Movies\Title ...
     "format_folders": False,
+    "provider_ids_in_names": True,
     # DVDCompare has no API; looking extras up there means reading its web pages. Off unless you turn it on.
     "use_dvdcompare": False,
     # The shared Shelfrip disc database (community.py): look discs up there, and share what you file.
@@ -131,7 +132,7 @@ NUMBER_WORDS = {w: i for i, w in enumerate(
 
 # --------------------------------------------------------------------------- utils
 
-PLANNER_VERSION = 13  # bump when naming improves, so untouched proposals get redone
+PLANNER_VERSION = 14  # bump when naming improves, so untouched proposals get redone
 
 
 # Settings you fill in yourself: added to config.json (empty) if they're missing, so you can see where they go
@@ -536,6 +537,47 @@ def retarget_library(plan: dict, cfg: dict, root: str) -> str:
     return ""
 
 
+def nfo_tmdb_id(path: Path) -> str:
+    """Use an existing NFO's confirmed ID when the folder has no provider tag."""
+    import xml.etree.ElementTree as ET
+    try:
+        if path.stat().st_size > 1024 * 1024:
+            return ""
+        data = path.read_bytes()
+        if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
+            return ""
+        root = ET.fromstring(data)
+        values = [x.text for x in root.findall("uniqueid") if x.get("type", "").lower() == "tmdb"]
+        values += [root.findtext("tmdbid")]
+        return next((v.strip() for v in values if v and v.strip().isdigit()), "")
+    except (OSError, ET.ParseError):
+        return ""
+
+
+def reuse_library_folder(generated: str, title: str, year: str, tid: str,
+                        entries: list[dict], cfg: dict, warnings: list[str]) -> str:
+    """Reuse an unambiguous folder in the chosen format; never merge conflicting IDs."""
+    parent = generated.rsplit("\\", 1)[0]
+    fmt = parent.rsplit("\\", 1)[-1] if cfg.get("format_folders") else ""
+    candidates = [e for e in entries if e.get("format_folder", "").casefold() == fmt.casefold()]
+    by_id = [e for e in candidates if tid and e.get("id_src") == "tmdb" and str(e.get("id")) == str(tid)]
+    by_name = [e for e in candidates if norm(e["title"]) == norm(title) and str(e.get("year", "")) == str(year)
+               and not e.get("id")]
+    matches = by_id or by_name
+    if len(matches) == 1:
+        return parent + "\\" + matches[0]["folder_name"]
+    leaf = generated.rsplit("\\", 1)[-1]
+    conflicts = [e for e in candidates if e["folder_name"].casefold() == leaf.casefold()]
+    if conflicts and tid:
+        suffix = naming.id_tag({**cfg, "provider_ids_in_names": True}, tid) or f"[tmdbid-{tid}]"
+        alternate = parent + "\\" + fs_safe(f"{title} ({year})" if year else title) + " " + suffix
+        warnings.append("The plain folder name is already used or ambiguous. A provider ID was kept to separate this title; check the Folder field before filing.")
+        return alternate
+    if len(matches) > 1:
+        warnings.append("More than one existing folder matches this title. Check the Folder field before filing.")
+    return generated
+
+
 def index_library(root: Path, cfg: dict) -> dict:
     """The movies and shows already in the library (title, year, TMDB id, folder), used to
     spot copies you already have and to number episodes after the ones already there."""
@@ -562,10 +604,14 @@ def index_library(root: Path, cfg: dict) -> dict:
             m = TAG_RE.match(item.name)
             if not m:
                 continue
+            provider, provider_id = m.group("src") or m.group("src2") or "", m.group("id") or m.group("id2") or ""
+            if not provider_id:
+                provider_id = nfo_tmdb_id(item / ("tvshow.nfo" if kind == "shows" else "movie.nfo"))
+                provider = "tmdb" if provider_id else ""
             lib[kind].append({
                 "folder": item, "folder_name": item.name, "format_folder": fmt_dir,
                 "title": m.group("title"), "year": m.group("year") or "",
-                "id_src": m.group("src") or m.group("src2") or "", "id": m.group("id") or m.group("id2") or "",
+                "id_src": provider, "id": provider_id,
                 "norm": norm(m.group("title")),
             })
     return lib
@@ -1161,6 +1207,7 @@ def plan_movie(folder: Path, disc: dict, titles: list[dict], label_info: dict,
     tag = (" " + naming.id_tag(cfg, tid)) if naming.id_tag(cfg, tid) else ""
     top = library_dirs(cfg)["movies"]
     movie_dir = (f"{top}\\{fmt_folder}\\" if cfg.get("format_folders") else f"{top}\\") + f"{base_name}{tag}"
+    movie_dir = reuse_library_folder(movie_dir, title, year, tid, lib["movies"], cfg, warnings)
     for m in lib["movies"]:
         if has_tmdb_id(m, tid):
             warnings.append("Already in library: " + "\\".join(x for x in (m["format_folder"], m["folder_name"]) if x))
@@ -1272,6 +1319,7 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
     fmt_folder = cfg["tv_format_folders"][disc_format(disc)]
     top = library_dirs(cfg)["tv"]
     show_dir = (f"{top}\\{fmt_folder}\\" if cfg.get("format_folders") else f"{top}\\") + show_dir_name
+    show_dir = reuse_library_folder(show_dir, title, year, tid, lib["shows"], cfg, warnings)
     season_dir = f"{show_dir}\\Season {season}"
     file_prefix = fs_safe(f"{title} ({year})" if year else title)
     show_key = tid or norm(title)
@@ -1368,6 +1416,7 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
 
     n_here = sum(t.get("_multi", 1) for t in episode_titles)
     disc_no = label_info.get("disc") or 0
+    from_label = False
     if label_info.get("continue_from"):
         # another disc of this set was filed: carry on from its last episode
         next_ep = max([label_info["continue_from"] + 1] + [e + 1 for e in claimed if e > label_info["continue_from"]])
@@ -1375,6 +1424,7 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
     elif first_ep:  # the label says which episodes these are
         next_ep = first_ep
         source += source_range
+        from_label = True
     elif not have and not claimed and disc_no > 1 and n_here and (
             not tmdb_eps or (disc_no - 1) * n_here + n_here <= max(tmdb_eps)):
         # disc 4 of a set with nothing earlier filed: before, it started at e01. Discs of a season
@@ -1385,8 +1435,10 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
                         f"guessed from the disc number (disc {disc_no} with {n_here} episodes). Check the first "
                         f"episode on the disc case, or file the earlier discs first.")
     # Box-set seasons (e.g. Funimation's "Season 2 Part 5") often don't match TMDB's seasons.
-    # If this disc continues past the end of TMDB's season, move on to TMDB's next season.
-    elif tmdb and tid and tmdb_eps and episode_titles and next_ep > max(tmdb_eps):
+    # If this disc continues past the end of TMDB's season, move on to TMDB's next season. That
+    # holds when carrying on from an earlier disc or part too: a part ending on a season's last
+    # episode is followed by e01 of the next season, not e15 of a 14-episode one (PR #52 review).
+    if not from_label and tmdb and tid and tmdb_eps and episode_titles and next_ep > max(tmdb_eps):
         nxt = {e["episode_number"]: e for e in tmdb.season(int(tid), season + 1).get("episodes", [])}
         if nxt:
             last = max(tmdb_eps)
@@ -1676,6 +1728,9 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
         else:
             known = None
             prev = discdb.learned(label)
+            part_before = None
+            if not prev:
+                prev = part_before = discdb.learned_previous_part(label)
             if prev and prev.get("tmdb_id"):
                 label_info["force_id"] = str(prev["tmdb_id"])
                 override = {"kind": prev.get("kind") or "movie"}
@@ -1683,7 +1738,8 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
                     label_info["season"] = int(prev["season"])
                 if prev.get("last_episode"):
                     label_info["continue_from"] = int(prev["last_episode"])
-                known_source = (f"an earlier disc with the same label ({prev.get('title')}"
+                known_source = (f"{'the previous part of this set' if part_before else 'an earlier disc with the same label'}"
+                                f" ({prev.get('title')}"
                                 f"{' ' + str(prev['year']) if prev.get('year') else ''})")
                 if prev.get("kind") == "tv":
                     lib_show = None  # use the remembered show, not a fuzzy library match
