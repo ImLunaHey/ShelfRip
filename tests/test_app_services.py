@@ -26,7 +26,7 @@ class AppServices(unittest.TestCase):
 import importlib, sys
 from unittest.mock import patch
 with patch('threading.Thread.start', side_effect=AssertionError('worker started')):
-    for name in ('app_settings', 'app_notifications', 'app_discs', 'app_setup', 'app_progress', 'app_reports'):
+    for name in ('app_settings', 'app_notifications', 'app_discs', 'app_setup', 'app_progress', 'app_reports', 'app_ripper'):
         importlib.import_module(name)
 assert 'app' not in sys.modules
 assert 'review' not in sys.modules
