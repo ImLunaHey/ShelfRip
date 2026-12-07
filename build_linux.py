@@ -7,7 +7,7 @@ import re
 import sys
 import tarfile
 
-MODULES = ("app review identify anidb tvdb metadata_plan rip_all split music plex extras discdb catalog crosscheck naming paths "
+MODULES = ("app review identify library_browser anidb tvdb metadata_plan rip_all split music plex extras discdb catalog crosscheck naming paths "
            "community desktop progress health tidy dupes trouble importer ripfiles subcheck epmatch refsubs "
            "handbrake processes background supporting linux_support linux_tray linux_keyring linux_window linux_install linux_update").split()
 
