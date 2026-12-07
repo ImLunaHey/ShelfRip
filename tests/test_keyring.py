@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import discs
 TMP = discs.setup_env({})
 import app
+import settings
 import linux_keyring as keyring
 import paths
 import refsubs
@@ -90,7 +91,7 @@ class Settings(unittest.TestCase):
             self.assertEqual(self.saved(), NEW)
         with patch.object(keyring, "store", return_value=NEW) as store, \
                 patch.object(keyring, "cleanup", side_effect=cleanup) as clear:
-            app._save_settings({"opensubtitles_password": " secret ü "})
+            settings.save_values({"opensubtitles_password": " secret ü "})
         store.assert_called_once_with(" secret ü ")
         clear.assert_called_once_with(OLD)
         self.assertNotIn("secret ü", paths.CONFIG_PATH.read_text())
@@ -100,7 +101,7 @@ class Settings(unittest.TestCase):
                 patch.object(paths, "write_config", side_effect=OSError("disk full")), \
                 patch.object(keyring, "cleanup") as clear:
             with self.assertRaisesRegex(ValueError, "Couldn't save"):
-                app._save_settings({"opensubtitles_password": "secret"})
+                settings.save_values({"opensubtitles_password": "secret"})
         self.assertEqual(self.saved(), OLD)
         clear.assert_called_once_with(NEW)
 
@@ -108,7 +109,7 @@ class Settings(unittest.TestCase):
         with patch.object(keyring, "store", side_effect=keyring.KeyringError("locked")), \
                 patch.object(keyring, "cleanup") as clear:
             with self.assertRaisesRegex(ValueError, "locked"):
-                app._save_settings({"opensubtitles_password": "secret"})
+                settings.save_values({"opensubtitles_password": "secret"})
         self.assertEqual(self.saved(), OLD)
         clear.assert_not_called()
 
@@ -124,10 +125,10 @@ class Settings(unittest.TestCase):
 
     def test_empty_keeps_password_and_null_removes_it(self):
         with patch.object(keyring, "store") as store, patch.object(keyring, "cleanup") as clear:
-            app._save_settings({"opensubtitles_password": ""})
+            settings.save_values({"opensubtitles_password": ""})
             self.assertEqual(self.saved(), OLD)
             clear.assert_not_called()
-            app._save_settings({"opensubtitles_password": None})
+            settings.save_values({"opensubtitles_password": None})
             self.assertEqual(self.saved(), "")
         store.assert_not_called()
         clear.assert_called_once_with(OLD)

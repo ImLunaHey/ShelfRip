@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT))
 DATA = tempfile.TemporaryDirectory(prefix="shelfrip-macos-tests-")
 os.environ["SHELFRIP_DATA"] = DATA.name
 import app
+import settings
 import desktop
 import discdb
 import macos_desktop
@@ -203,14 +204,14 @@ class Passwords(unittest.TestCase):
 
     def test_replacement_commit_and_rollback(self):
         with patch.object(keyring, "store", return_value=NEW), patch.object(keyring, "cleanup") as cleanup:
-            app._save_settings({"opensubtitles_password": "new password"})
+            settings.save_values({"opensubtitles_password": "new password"})
             self.assertEqual(json.loads(paths.CONFIG_PATH.read_text())["opensubtitles_password"], NEW)
             cleanup.assert_called_once_with(OLD)
         paths.write_config({"opensubtitles_password": OLD})
         with patch.object(keyring, "store", return_value=NEW), patch.object(paths, "write_config", side_effect=OSError("test")), \
                 patch.object(keyring, "cleanup") as cleanup:
             with self.assertRaises(ValueError):
-                app._save_settings({"opensubtitles_password": "new password"})
+                settings.save_values({"opensubtitles_password": "new password"})
             cleanup.assert_called_once_with(NEW)
             self.assertEqual(json.loads(paths.CONFIG_PATH.read_text())["opensubtitles_password"], OLD)
 
@@ -220,7 +221,7 @@ class Passwords(unittest.TestCase):
             self.assertTrue(view["password_storage"]["helper_available"])
             lookup.assert_not_called()
         with patch.object(keyring, "cleanup") as cleanup:
-            app._save_settings({"opensubtitles_password": None})
+            settings.save_values({"opensubtitles_password": None})
             cleanup.assert_called_once_with(OLD)
         self.assertEqual(json.loads(paths.CONFIG_PATH.read_text())["opensubtitles_password"], "")
 
