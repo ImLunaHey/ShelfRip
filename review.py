@@ -1617,6 +1617,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/discs":
                 return self.send(200, {"discs": list_plans(), "library": str(LIB_ROOT), "ripped": str(RIP_ROOT),
                                        "libraries": identify.library_choices(CFG) if identify.extra_libraries(CFG) else [], **naming.page_info(CFG),
+                                       "enabled_providers": {"anidb": bool(CFG.get("anidb_enabled", False)),
+                                                             "tvdb": bool(CFG.get("tvdb_enabled", False))},
                                        "tmdb": bool(TMDB), "jobs": {k: job_view(j) for k, j in JOBS.items()}})
             if u.path == "/api/poster":  # box art, so you can see the match is the right one
                 import progress

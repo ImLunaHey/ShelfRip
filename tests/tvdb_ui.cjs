@@ -10,10 +10,13 @@ const elements={'.tvdb-panel':panel,'.tvdb-status':status,'.tvdb-results':result
 const p={folder:'DISC',title:'Example',items:[{source:'a.mkv',name:'Old name',role:'episode',action:'move'},{source:'b.mkv',name:'Extra',role:'extra',action:'move'}]};
 const series={id:'42',title:'<Show>',order:'dvd',order_name:'DVD Order',season:2,episodes:[{code:'S02E01',title:'<First>'}]};
 const proposed={items:[{source:'a.mkv',name:'New s02e01',action:'move',dest_dir:'TV/Season 2'}]};
-const ctx={Event,URLSearchParams,$:s=>elements[s],destOf:(p,it)=>it.dest_dir+'/'+it.name};
+const ctx={ENABLED_PROVIDERS:{tvdb:true},Event,URLSearchParams,$:s=>elements[s],destOf:(p,it)=>it.dest_dir+'/'+it.name};
 vm.createContext(ctx);vm.runInContext(html.slice(html.indexOf('const esc ='),html.indexOf('const safe =')),ctx);
 vm.runInContext(html.slice(html.indexOf('function tvdbPanel('),html.indexOf('function card(')),ctx);
 assert(ctx.tvdbPanel(p).includes('https://thetvdb.com/'));
+ctx.ENABLED_PROVIDERS={};assert.equal(ctx.tvdbPanel(p),'');
+ctx.ENABLED_PROVIDERS={tvdb:false};assert.equal(ctx.tvdbPanel(p),'');
+ctx.ENABLED_PROVIDERS={tvdb:true};assert(ctx.tvdbPanel(p).includes('https://thetvdb.com/'));
 assert(ctx.tvdbMapping(p,series).includes('&lt;First&gt;'));
 const prior={...p,metadata_provider:'tvdb',provider_id:'42',episode_order:'official',season:2,items:[{...p.items[0],tvdb_codes:['S02E01']}]};
 assert(!ctx.tvdbMapping(prior,series).includes('value="S02E01"'));

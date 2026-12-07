@@ -778,7 +778,9 @@ function render(){
   discs.forEach((p, i) => wire(p, i));
 }
 
+let ENABLED_PROVIDERS = {};
 function anidbPanel(p){
+  if (!ENABLED_PROVIDERS.anidb) return "";
   return `<details class="anidb-panel" style="margin:12px 0"><summary>Choose an AniDB anime entry</summary>
     <p class="help">Enable AniDB and configure your registered client in Settings → Names and lookups. Assign the disc's files explicitly; no TMDB season mapping is assumed.</p>
     <div class="row" style="flex-wrap:wrap;gap:8px"><label>Title, alias or AniDB ID <input class="anidb-query" value="${esc(p.title)}"></label><button type="button" class="anidb-search">Search AniDB</button></div>
@@ -839,6 +841,7 @@ function wireAnidb(el, p, apply){
 }
 
 function tvdbPanel(p){
+  if (!ENABLED_PROVIDERS.tvdb) return "";
   return `<details class="tvdb-panel" style="margin:12px 0"><summary>Choose a TheTVDB series and episode order</summary>
     <p class="help">Enable TheTVDB in Settings → Names and lookups with your API key and any required subscriber PIN.</p>
     <label>Title or TheTVDB ID <input class="tvdb-query" value="${esc(p.title)}"></label> <button type="button" class="tvdb-search">Search TheTVDB</button>
@@ -1379,6 +1382,8 @@ function poll(){
 
 async function load(keepEdits){
   const j = await api("/api/discs");
+  const providersChanged = JSON.stringify(ENABLED_PROVIDERS) !== JSON.stringify(j.enabled_providers || {});
+  ENABLED_PROVIDERS = j.enabled_providers || {};
   LIB = j.library; LIBS = j.libraries || []; LIB_RIPPED = j.ripped; SERVER = j.server || "plex"; SERVER_NAME = j.server_name || "Plex"; EXTRAS_SUFFIX = !!j.extras_suffix; EP_UPPER = !!j.episodes_upper; PROVIDER_IDS = j.provider_ids_in_names !== false; HB = j.handbrake || null;
   $("#sub").textContent = `${j.discs.length} disc${j.discs.length === 1 ? "" : "s"} waiting` + (j.tmdb ? "" : " · no TMDB key"); $("#sub").title = `Library: ${LIB}`;
   if (keepEdits){ // only refresh job status, keep unsaved edits
@@ -1387,7 +1392,7 @@ async function load(keepEdits){
     const byFolder = Object.fromEntries(j.discs.map(d => [d.folder, d]));
     discs.forEach((d, i) => {
       const job = byFolder[d.folder] ? byFolder[d.folder].job : ((j.jobs||{})[d.folder] || {state:"done", current:"Filed"});
-      if (JSON.stringify(job || null) === JSON.stringify(d.job || null)) return;
+      if (!providersChanged && JSON.stringify(job || null) === JSON.stringify(d.job || null)) return;
       if (job && job.state === "done" && job.current !== "Discarded" && !(d.job && d.job.state === "done")) d._justFiled = true;
       d.job = job; redraw(i);
     });
@@ -2572,6 +2577,7 @@ async function saveOne(i){
     if (m2){ m2.textContent = "✓ Saved"; m2.className = "saved on"; setTimeout(() => m2 && (m2.className = "saved"), 1800); }
     if (k === "movies_folder" || k === "tv_folder" || k === "music_library_root" || k === "plex_library_root") renderSettings();  // shows the folder as saved, and what empty finds
     if (["output_root","plex_library_root","media_server","provider_ids_in_names","format_folders","movies_folder","tv_folder","multiple_libraries"].includes(k)) load(false);
+    if (k.endsWith("_enabled")) load(true);
     if (k === "job_total_discs") loadProgress(false);
     if (k === "sounds"){ SOUND = v; if (v) chime("file"); }
     if (k === "share_discs") SHARING = v;
