@@ -1168,7 +1168,10 @@ def rip_disc(cfg: dict, drive: dict) -> dict:
     if not cancelled and not lost and (failed or disc["read_errors"]):  # a lost drive isn't a damaged disc
         note_damaged(cfg, label, out_dir, disc["read_errors"], failed, disc["damaged_files"], problem)
     if cfg.get("eject_when_done", True) and not cancelled:
-        eject(device)
+        try:
+            eject(device)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log(f"{device} couldn't eject after ripping: {exc}")
     for cb in ON_DONE:
         try:
             cb(disc, out_dir)
