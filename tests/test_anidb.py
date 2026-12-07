@@ -180,6 +180,7 @@ class AniDB(unittest.TestCase):
                         return response.status,json.loads(response.read())
                     finally: conn.close()
                 body={'folder':'DISC','id':'42','kind':'tv','plan':old_plan(),'assignments':{'a.mkv':'1','b.mkv':'extra'}}
+                self.assertTrue(request('GET','/api/discs')[1]['enabled_providers']['anidb'])
                 self.assertEqual(request('GET','/api/anidb/search?q=alias')[1]['results'][0]['id'],'42')
                 self.assertEqual(request('POST','/api/anidb/apply',origin='https://evil.example')[0],403)
                 self.assertEqual(request('POST','/api/anidb/preview',body)[1]['plan']['provider_id'],'42')
@@ -243,13 +244,16 @@ class AniDB(unittest.TestCase):
         subprocess.run(['node','-e',r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const html=fs.readFileSync('review.html','utf8');new Function(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
-const ctx={};vm.createContext(ctx);vm.runInContext(html.slice(html.indexOf('const esc ='),html.indexOf('const safe =')),ctx);
+const ctx={ENABLED_PROVIDERS:{anidb:true}};vm.createContext(ctx);vm.runInContext(html.slice(html.indexOf('const esc ='),html.indexOf('const safe =')),ctx);
 vm.runInContext(html.slice(html.indexOf('function anidbPanel('),html.indexOf('function wireAnidb(')),ctx);
 ctx.plan={title:'<Anime>',items:[{source:'<file>.mkv',name:'<old>',role:'episode',action:'move'}]};
 ctx.anime={title:'<Anime>',id:'42',type:'TV Series',aliases:['<alias>'],episodes:[{code:'S1',title:'<special>',type:'2'}]};
 let h=vm.runInContext('anidbMapping(plan,anime)',ctx);assert(h.includes('&lt;special&gt;'));assert(!h.includes('<file>'));
 assert(h.includes('Season 0'));assert(h.includes('Preview names and destinations'));
 assert(vm.runInContext('anidbPanel(plan)',ctx).includes('registered client'));
+ctx.ENABLED_PROVIDERS={};assert.equal(vm.runInContext('anidbPanel(plan)',ctx),'');
+ctx.ENABLED_PROVIDERS={anidb:false};assert.equal(vm.runInContext('anidbPanel(plan)',ctx),'');
+ctx.ENABLED_PROVIDERS={anidb:true};assert(vm.runInContext('anidbPanel(plan)',ctx).includes('registered client'));
 ctx.p={metadata_provider:'anidb',season:1,items:[{role:'episode',action:'move',season:1,episode:1,episodes:[1]}]};
 ctx.renum={};ctx.msg={};ctx.el={};ctx.$=()=>({value:'99'});
 ctx.api=async()=>{throw new Error('Unknown AniDB episode');};

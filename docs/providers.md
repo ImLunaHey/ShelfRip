@@ -10,6 +10,10 @@ TV defaults to `tmdb,tvdb,anidb`, anime to `anidb,tvdb,tmdb`, and movies to `tmd
 TheTVDB currently supports series, not movie matching. AniDB and TheTVDB need their configured
 client/API access; see [AniDB](anidb.md) and [TheTVDB](tvdb.md). Disabling TMDB also disables
 TMDB-dependent lookups such as its artwork and episode metadata; it does not remove saved metadata.
+The TMDB enable switch is under **Show more options** in Names and lookups and should stay on for normal naming.
+Review shows AniDB and TheTVDB mapping controls only when their source is enabled.
+The provider selector lists enabled sources only; if all are disabled, the search panel is hidden.
+Saved-choice warnings remain visible, and loading a disabled source asks you to enable it first.
 
 ## Search and review
 
