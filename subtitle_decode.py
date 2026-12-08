@@ -9,7 +9,6 @@ from pathlib import Path
 
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-# --------------------------------------------------------------------------- reading subtitles
 # A cue is {"start": s, "end": s, "text": str} for text, or {"start", "end", "img": callable}
 # for pictures, where img() returns (width, height, bytes) with 1 = text pixel, 0 = not.
 
@@ -288,8 +287,6 @@ def _vobsub_image(spu: bytes, ctl: dict, luma: list[float]):
         return w, h, b"".join(bytes(r).translate(lut) for r in rows)
     return render
 
-
-# --------------------------------------------------------------------------- OCR
 
 def _png(w: int, h: int, gray: bytes) -> bytes:
     def chunk(t, d):

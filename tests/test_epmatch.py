@@ -20,8 +20,6 @@ import refsubs  # noqa: E402
 import subcheck  # noqa: E402
 
 
-# ------------------------------------------------------------------ fake seasons
-
 def vocab(seed: int, n: int = 60) -> list[str]:
     rnd = random.Random(seed)
     return ["".join(rnd.choice("bcdfghjklmnprstvwz") + rnd.choice("aeiou") for _ in range(3)) for _ in range(n)]
@@ -69,8 +67,6 @@ def unit(source, episode, text, action="move"):
     return {"item": item, "episode": episode, "label": source, "text": text,
             "row": {"title": source, "track": "pgs eng", "episode": episode}}
 
-
-# ------------------------------------------------------------------ tests
 
 class Hungarian(unittest.TestCase):
     def test_matches_brute_force(self):

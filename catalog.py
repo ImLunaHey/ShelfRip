@@ -83,8 +83,6 @@ def connect(path: Path = DB_PATH) -> sqlite3.Connection:
     return con
 
 
-# --------------------------------------------------------------------------- record
-
 def record(plan: dict, disc: dict, path: Path = DB_PATH) -> int:
     """Store one filed disc. Re-filing the same rip folder replaces its earlier record."""
     by_file = {t.get("output_file"): t for t in disc.get("titles", [])}
@@ -131,8 +129,6 @@ def _note(it: dict) -> str:
         note = "; ".join(x for x in (note, how) if x)
     return note
 
-
-# --------------------------------------------------------------------------- lookup
 
 def lookup(disc: dict, titles: list[dict], path: Path = DB_PATH) -> dict | None:
     """Find a disc you've filed before: by fingerprint, else by matching title byte sizes.
@@ -203,8 +199,6 @@ def _as_discdb_row(r: dict) -> dict:
             "size": r["size_bytes"], "duration": r["duration_s"], "category": r["category"],
             "kept": bool(r["kept"])}
 
-
-# --------------------------------------------------------------------------- export
 
 def export(out: Path, path: Path = DB_PATH) -> int:
     con = connect(path)

@@ -50,8 +50,6 @@ def create_tray(tip, on_click, menu):
     return tray
 
 
-# --------------------------------------------------------------------------- icon
-
 def _pixels(size: int) -> list[list[tuple[int, int, int, int]]]:
     """The Shelfrip mark (three spines on a shelf), drawn on a size x size grid."""
     clear = (0, 0, 0, 0)
@@ -96,8 +94,6 @@ def write_icon(path: Path = ICON_PATH) -> Path:
     path.write_bytes(out)
     return path
 
-
-# --------------------------------------------------------------------------- app window
 
 def _find_browser() -> str | None:
     if sys.platform.startswith("linux"):
@@ -284,8 +280,6 @@ def open_window(url: str, use_window: bool = True, startup_id: str = "") -> None
     webbrowser.open(url)
 
 
-# --------------------------------------------------------------------------- console
-
 LOG_PATH = paths.DATA_DIR / "shelfrip.log"
 
 
@@ -418,8 +412,6 @@ def show_console(show: bool) -> None:
     except Exception:
         pass
 
-
-# --------------------------------------------------------------------------- tray icon
 
 class Tray:
     """The notification-area icon. `menu` is a function returning [(label, callback or None), ...]
@@ -598,9 +590,6 @@ class Tray:
         while u.GetMessageW(self.c.byref(msg), None, 0, 0) > 0:
             u.TranslateMessage(self.c.byref(msg))
             u.DispatchMessageW(self.c.byref(msg))
-
-
-# --------------------------------------------------------------------------- pickers
 
 
 def _pick_native(kind: str, start: str, title: str) -> str:

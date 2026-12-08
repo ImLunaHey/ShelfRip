@@ -44,8 +44,6 @@ class QuotaUsed(Exception):
     """No downloads left today on this OpenSubtitles account."""
 
 
-# --------------------------------------------------------------------------- the password
-
 PROTECTED = "dpapi:"
 
 
@@ -101,8 +99,6 @@ def reveal(stored: str) -> str:
     except Exception:
         return ""
 
-
-# --------------------------------------------------------------------------- the API
 
 class OpenSubtitles:
     def __init__(self, cfg: dict, version: str = "", resolve_password: bool = True):
@@ -212,8 +208,6 @@ class OpenSubtitles:
                 continue
         return raw.decode("utf-8", "replace")
 
-
-# --------------------------------------------------------------------------- the cache
 
 def cache_dir() -> Path:
     import paths

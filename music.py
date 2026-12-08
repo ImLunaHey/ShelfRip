@@ -59,8 +59,6 @@ from music_metadata import UA, VARIOUS
 LABEL_PREFIX = "CD_"
 
 
-# --------------------------------------------------------------------------- the disc
-
 def is_audio_cd(device: str) -> bool:
     """Windows lists an audio CD's tracks as Track01.cda, Track02.cda, ..."""
     try:
@@ -224,8 +222,6 @@ def label_drive(d: dict) -> bool:
         d["disc_label"] = d.get("disc_label") or "Audio CD"
     return True
 
-
-# --------------------------------------------------------------------------- cyanrip
 
 def find_cyanrip(cfg: dict) -> str | None:
     for p in (cfg.get("cyanrip_path"), BUNDLED / "cyanrip.exe", BUNDLED / "cyanrip-win64.exe"):
@@ -412,9 +408,6 @@ def rip_cd(cfg: dict, drive: dict) -> dict:
     return disc
 
 
-# --------------------------------------------------------------------------- MusicBrainz
-
-
 def mmss(s: float) -> str:
     s = int(round(s))
     return f"{s // 60}:{s % 60:02d}"
@@ -518,8 +511,6 @@ def change_release(folder: Path, plan: dict, rid: str) -> dict:
     return plan
 
 
-# --------------------------------------------------------------------------- names
-
 def fs_name(s: str) -> str:
     """Safe for Windows; keeps the name readable ("AC/DC" -> "AC-DC", "What?" -> "What")."""
     s = re.sub(r"\s*[/\\]\s*", "-", s or "")
@@ -537,9 +528,6 @@ def album_dir(plan: dict, cfg: dict) -> Path:
 def track_name(plan: dict, it: dict) -> str:
     num = f"{int(plan.get('disc') or 1)}{int(it['track']):02d}" if int(plan.get("discs") or 1) > 1 else f"{int(it['track']):02d}"
     return f"{num} - {fs_name(it.get('title'))}.flac"
-
-
-# --------------------------------------------------------------------------- FLAC tags
 
 
 def tags_for(plan: dict, it: dict) -> list[tuple[str, str]]:
@@ -567,8 +555,6 @@ def tags_for(plan: dict, it: dict) -> list[tuple[str, str]]:
         t = [(k, v) for k, v in t if not k.startswith("MUSICBRAINZ_") or k == "MUSICBRAINZ_DISCID"]
     return t
 
-
-# --------------------------------------------------------------------------- cover and lyrics
 
 def cover_art(plan: dict) -> tuple[bytes, str] | None:
     mb = plan.get("mb") or {}
@@ -604,8 +590,6 @@ def lyrics(plan: dict, it: dict) -> tuple[str, str] | None:
         return "txt", d["plainLyrics"]
     return None
 
-
-# --------------------------------------------------------------------------- filing
 
 INDEX_NAME = "music_index.json"
 

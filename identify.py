@@ -139,7 +139,6 @@ NUMBER_WORDS = {w: i for i, w in enumerate(
     "ZERO ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN TWELVE THIRTEEN FOURTEEN FIFTEEN "
     "SIXTEEN SEVENTEEN EIGHTEEN NINETEEN TWENTY".split()) if i}
 
-# --------------------------------------------------------------------------- utils
 
 PLANNER_VERSION = 14  # bump when naming improves, so untouched proposals get redone
 
@@ -269,11 +268,6 @@ def year_of(date: str | None) -> str:
     return (date or "")[:4]
 
 
-# --------------------------------------------------------------------------- library index
-
-
-# --------------------------------------------------------------------------- classification
-
 def disc_format(disc: dict) -> str:
     """"4k", "bluray" or "dvd", from the widest video stream on the disc."""
     width = 0
@@ -352,8 +346,6 @@ def episode_evidence(titles: list[dict]) -> str:
         return ""
     return f"{len(similar)} similar titles around {round(med / 60)} minutes suggest TV episodes"
 
-
-# --------------------------------------------------------------------------- planners
 
 # Studios sometimes give each playlist a descriptive name that MakeMKV puts in the file name, e.g.
 # "Special Features-SEG_01_BTS_07_Ithaca_t11.mkv" or "SF_02_Trls_03_Trailer1_NCR". Known tags say
@@ -517,7 +509,7 @@ def plan_movie(folder: Path, disc: dict, titles: list[dict], label_info: dict,
     main = max(titles, key=lambda t: t["duration_seconds"])
     main_min = main["duration_seconds"] / 60
 
-    # --- identify on TMDB, preferring the candidate whose runtime matches the main feature
+    # identify on TMDB, preferring the candidate whose runtime matches the main feature
     queries = []
     disc_name = disc.get("name") or ""
     if disc_name and norm(disc_name) != norm(disc.get("disc_label", "")):
@@ -590,7 +582,7 @@ def plan_movie(folder: Path, disc: dict, titles: list[dict], label_info: dict,
             warnings.append(f"TMDB doesn't list a length for {match['title']} ({year}), so Shelfrip couldn't check "
                             "it's the right movie. Check the cover.")
 
-    # --- OMDb (IMDb data) as a second opinion on run time and year
+    # OMDb (IMDb data) as a second opinion on run time and year
     checked = ""
     if tid and cfg.get("omdb_api_key") and "paste" not in cfg.get("omdb_api_key", ""):
         try:
@@ -674,7 +666,7 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
     if label_info["season"] is None and not ep_range:
         warnings.append("Season number not in the disc label. Assumed Season 1.")
 
-    # --- identify the show
+    # identify the show
     candidates: list[dict] = []
     if label_info.get("force_id"):
         fid = str(label_info["force_id"])
@@ -739,13 +731,13 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
     file_prefix = fs_safe(f"{title} ({year})" if year else title)
     show_key = tid or norm(title)
 
-    # --- TMDB episode list for names and runtimes
+    # TMDB episode list for names and runtimes
     tmdb_eps: dict[int, dict] = {}
     if tmdb and tid:
         for e in tmdb.season(int(tid), season).get("episodes", []):
             tmdb_eps[e["episode_number"]] = e
 
-    # --- TVmaze as a second opinion on episode names, count and length
+    # TVmaze as a second opinion on episode names, count and length
     maze_eps: dict[int, dict] = {}
     if cfg.get("use_tvmaze", True) and (tid or title):
         try:
@@ -758,7 +750,7 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
         warnings.append(f"TMDB lists {len(tmdb_eps)} episodes in season {season} but TVmaze lists "
                         f"{len(maze_eps)}. The two may number episodes differently, so check against the disc case.")
 
-    # --- which titles are episodes?
+    # which titles are episodes?
     longs = [t for t in titles if t["duration_seconds"] >= 10 * 60]
     total_long = sum(t["duration_seconds"] for t in longs)
     play_all = set()
@@ -1116,7 +1108,7 @@ def plan_folder(folder: Path, rip_root: Path, tmdb: TMDB | None, lib: dict, cfg:
     if override.get("season"):
         label_info["season"] = int(override["season"])
 
-    # --- recognise the disc before guessing: TheDiscDB, then labels you've filed before
+    # recognise the disc before guessing: TheDiscDB, then labels you've filed before
     known, known_source = None, ""
     if not override.get("kind") and not override.get("tmdb_id"):
         import discdb
@@ -1491,8 +1483,6 @@ def apply_discdb(plan: dict, known: dict, tmdb: TMDB | None) -> None:
         plan["warnings"] = [w for w in plan["warnings"]
                             if "Assumed Season 1" not in w and not w.startswith("No episode-length titles")]
 
-
-# --------------------------------------------------------------------------- main
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Propose Plex names for ripped discs.")

@@ -119,8 +119,6 @@ def log(msg: str) -> None:
             pass
 
 
-# --------------------------------------------------------------------------- config
-
 class SetupError(Exception):
     pass
 
@@ -183,9 +181,6 @@ def find_makemkv(cfg: dict) -> str | None:
         if c.is_file():
             return str(c)
     return shutil.which("makemkvcon64") or shutil.which("makemkvcon")
-
-
-# --------------------------------------------------------------------------- makemkv calls
 
 
 def run_makemkv(cfg: dict, args: list[str], logfile: Path | None = None,
@@ -299,9 +294,6 @@ def makemkv_source(drive: dict) -> str:
     return f"disc:{drive['index']}"
 
 
-# --------------------------------------------------------------------------- drive locks
-
-
 def same_disc_elsewhere(cfg: dict, drive: dict, busy: set) -> bool:
     return drive_locks.same_disc_elsewhere(cfg, drive, busy, STATUS)
 
@@ -411,8 +403,6 @@ def append_history(cfg: dict, row: dict) -> None:
             w.writeheader()
         w.writerow(row)
 
-
-# --------------------------------------------------------------------------- rip one disc
 
 def claim_new_file(out_dir: Path, t: dict, since: float, disc: dict) -> None:
     """After ripping one title on its own: if MakeMKV wrote it under another name than the scan gave
@@ -1099,8 +1089,6 @@ def cancel(device: str) -> bool:
     log(f"{device} rip cancelled")
     return True
 
-
-# --------------------------------------------------------------------------- main
 
 def already_ripped(cfg: dict, label: str) -> str:
     """Folder name of an earlier rip of this disc that's waiting for review (or filed), else ''.

@@ -221,8 +221,6 @@ def plan_disc(folder: Path, override: dict | None = None, root: str | None = Non
     return plan
 
 
-# --------------------------------------------------------------------------- planning
-
 PLAN_LOCK = threading.Lock()
 
 
@@ -312,7 +310,6 @@ def _plan_new_folders() -> int:
     return n
 
 
-# --------------------------------------------------------------------------- subtitle check
 # Optional (setting "subtitle_check"): after a TV disc is named, read each episode's subtitles and
 # check the episode numbers against what is said (subcheck.py). Runs one disc at a time in the
 # background; the result (subcheck.json) shows on the Review tab, and a disc whose dialogue
@@ -530,8 +527,6 @@ def season_files(plan: dict) -> list[str]:
     except (OSError, KeyError):
         return []
 
-
-# --------------------------------------------------------------------------- auto-filing
 
 def confidence(plan: dict) -> list[str]:
     """Why this disc needs your review before filing. Empty = everything was matched with
@@ -1179,9 +1174,6 @@ def prepare_contribution(folder: Path, plan: dict) -> str:
     return "; ".join(notes)
 
 
-# --------------------------------------------------------------------------- filing
-
-
 def _forget_progress() -> None:
     try:
         import progress
@@ -1497,8 +1489,6 @@ def _job_failed(folder: Path, plan: dict, job: dict, exc: Exception) -> None:
     job.update(state="error", current=str(exc))
     _offer_report("Filing didn't finish", folder.name.rsplit("__", 1)[0], str(exc))
 
-
-# --------------------------------------------------------------------------- http
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # keep the console quiet

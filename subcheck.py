@@ -67,8 +67,6 @@ TESS_LANG = {"eng": "eng", "fre": "fra", "fra": "fra", "ger": "deu", "deu": "deu
              "chi": "chi_sim", "zho": "chi_sim", "kor": "kor"}
 
 
-# --------------------------------------------------------------------------- tools
-
 def tesseract(cfg: dict) -> str | None:
     for cand in (cfg.get("tesseract_path"), HERE / "tools" / "tesseract" / "tesseract.exe",
                  r"C:\Program Files\Tesseract-OCR\tesseract.exe",
@@ -93,8 +91,6 @@ def mkv_info(path: Path, cfg: dict) -> dict:
     return json.loads(r.stdout or "{}")
 
 
-# --------------------------------------------------------------------------- choosing a track
-
 def subtitle_tracks(info: dict, want: list[str]) -> list[dict]:
     """Subtitle tracks worth reading, best first: text, then pictures; your language first;
     forced-only tracks (a few foreign-dialogue lines) last."""
@@ -115,8 +111,6 @@ def subtitle_tracks(info: dict, want: list[str]) -> list[dict]:
         out.append({"id": t["id"], "kind": kind, "lang": lang, "rank": rank})
     return sorted(out, key=lambda x: x["rank"])
 
-
-# --------------------------------------------------------------------------- words
 
 STOP = set("""
 a about above after again against all almost also although always am among an and another any anyone anything are
@@ -240,7 +234,6 @@ def score(m: Matcher, prof: dict, weight: dict[str, float], damp: dict[str, floa
     return sc, hit
 
 
-# --------------------------------------------------------------------------- TMDB profiles
 # A profile is {"name", "words": {word: how much it counts}, "phrase": title words, "raw": what TMDB said}.
 # Character names count most, other names in the summary next, ordinary summary words least.
 
@@ -300,8 +293,6 @@ def show_profile(tmdb, tid) -> dict:
     return dict(p, kind="tv", id=str(tid))
 
 
-# --------------------------------------------------------------------------- timing checks
-
 def same_timing(a: list[dict], b: list[dict]) -> float:
     """Share of a's subtitles that start when one of b's does (after lining the two up)."""
     if len(a) < 10 or len(b) < 10:
@@ -332,8 +323,6 @@ def cut_check(cues: list[dict], t: float) -> dict:
     return {"at": round(t, 1), "inside_line": bool(inside), "quiet_before": round(max(0.0, t - before), 1),
             "quiet_after": round(max(0.0, after - t), 1)}
 
-
-# --------------------------------------------------------------------------- per folder
 
 def hms(s: float) -> str:
     s = int(s)
@@ -479,7 +468,7 @@ def check_folder(folder: Path, cfg: dict, tmdb, exe: str | None, langs: set[str]
             row["ocr_seconds"] = round(time.time() - t0, 1)
             row["sample"] = " / ".join(ln.strip() for ln in u["text"].splitlines() if ln.strip())[:300]
             row["text"] = u["text"]   # the whole OCR result, kept while the scoring is being tuned
-        # ---- timing: split points, and copies
+        # timing: split points, and copies
         for it in plan.get("items", []):
             sp = it.get("split") if it.get("needs_split") else None
             cues = tracks.get(str(folder / it.get("source", "")), {}).get("cues")
@@ -513,7 +502,7 @@ def check_folder(folder: Path, cfg: dict, tmdb, exe: str | None, langs: set[str]
                                               f"a different episode.")
                 else:
                     log(f"   {it['source']}: really is a copy of {best[1]} ({best[0]:.0%} of subtitles line up)")
-        # ---- words: compare with TMDB
+        # words: compare with TMDB
         if tmdb and plan.get("tmdb_id"):
             try:
                 if plan.get("kind") == "tv":
@@ -559,7 +548,7 @@ def _judge_tv(plan, todo, tmdb, report, log, cfg: dict | None = None, imported: 
         table[idx] = {e: score(u["m"], p, weight, damp) for e, p in profs.items()}
     combined = {idx: {e: v[0] for e, v in table[idx].items()} for idx in table}
 
-    # ---- dialogue against reference subtitles (optional, OpenSubtitles)
+    # dialogue against reference subtitles (optional, OpenSubtitles)
     ref_share: dict[int, dict[int, float]] = {}
     if cfg.get("reference_subtitles") and kept:
         import refsubs
@@ -591,7 +580,7 @@ def _judge_tv(plan, todo, tmdb, report, log, cfg: dict | None = None, imported: 
                         combined[idx][e] = rs[e] + 0.3 * combined[idx][e]
             log(f"   compared dialogue with OpenSubtitles for {len(refs)} episode(s)")
 
-    # ---- the whole disc at once
+    # the whole disc at once
     planned_of = {k: eps[k]["episode"] for k in kept}
     result = epmatch.assign({k: combined[k] for k in kept}, planned_of, clip_eps,
                             prior=0.0 if imported else 0.15)
@@ -715,8 +704,6 @@ def _judge_movie(plan, todo, tmdb, report, log):
                                       f"dialogue is {name}'s. It's probably another cut of the movie "
                                       f"(theatrical or extended) rather than an extra or a Play All.")
 
-
-# --------------------------------------------------------------------------- command line
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Check rips against their subtitles (reads only).")
