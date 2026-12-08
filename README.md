@@ -75,6 +75,9 @@ server expects it.
 - **Optional AniDB matching for anime.** Search titles and aliases in Review, assign AniDB
   episodes and specials to ripped files, and preview their names before filing.
   Requires your registered AniDB HTTP API client; see [AniDB setup and numbering](docs/anidb.md).
+- **Optional TheTVDB episode orders.** Select a TV series and its aired, DVD, absolute or available
+  alternate order in Review, then preview explicit file assignments before filing. Requires your
+  own API access; see [TheTVDB setup and ordering](docs/tvdb.md).
 - **Browse your existing library.** The Library tab's Complete library view searches movies,
   shows and music albums in your configured library folders, including additional libraries.
   Expand a title to see its seasons, episodes, files and locations. Refresh library (or Rebuild
