@@ -1449,6 +1449,12 @@ def plan_tv(folder: Path, rip_root: Path, disc: dict, titles: list[dict], label_
         next_ep = first_ep
         source += source_range
         from_label = True
+    elif disc_no == 1 and label_info["season"] is not None:
+        # Re-rips and discs reviewed out of order still start at the season's first
+        # episode. Existing files/plans are not evidence that disc 1 comes later.
+        next_ep = min(tmdb_eps) if tmdb_eps else 1
+        source += f"; first episode e{next_ep:02d} from season {season} disc 1"
+        from_label = True
     elif not have and not claimed and disc_no > 1 and n_here and (
             not tmdb_eps or (disc_no - 1) * n_here + n_here <= max(tmdb_eps)):
         # disc 4 of a set with nothing earlier filed: before, it started at e01. Discs of a season
