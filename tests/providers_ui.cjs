@@ -11,13 +11,19 @@ vm.runInContext(html.slice(html.indexOf('function providerPanel('),html.indexOf(
 const p={folder:'DISC',kind:'tv',title:'Naruto',season:1,items:[{source:'a.mkv',name:'Old manual name'}]};
 assert(ctx.providerPanel(p).includes('Use priority'));
 assert(ctx.providerPanel({...p,title:'<show>'}).includes('&lt;show&gt;'));
-ctx.ENABLED_PROVIDERS={tmdb:true};
-assert(ctx.providerPanel(p).includes('value="tmdb"'));
-assert(!ctx.providerPanel(p).includes('value="tvdb"'));
-assert(!ctx.providerPanel(p).includes('value="anidb"'));
-ctx.ENABLED_PROVIDERS={tmdb:false,tvdb:false,anidb:false};
-assert.equal(ctx.providerPanel(p),'');
-assert(ctx.providerPanel({...p,provider_notice:'<Held>'}).includes('&lt;Held&gt;'));
+for (const tmdb of [false,true]) for (const tvdb of [false,true]) for (const anidb of [false,true]) {
+ ctx.ENABLED_PROVIDERS={tmdb,tvdb,anidb};
+ const markup=ctx.providerPanel(p);
+ assert.equal(markup.includes('Provider priority and saved choices'),tvdb || anidb);
+ if (tvdb || anidb) {
+  for (const [id,enabled] of Object.entries(ctx.ENABLED_PROVIDERS)) {
+   assert.equal(markup.includes('value="'+id+'"'),enabled);
+  }
+ } else {
+  assert.equal(markup,'');
+ }
+ assert(ctx.providerPanel({...p,provider_notice:'<Held>'}).includes('&lt;Held&gt;'));
+}
 ctx.ENABLED_PROVIDERS={tmdb:true,tvdb:true,anidb:true};
 (async()=>{
  let saved=null,preference=null,applied=null;
