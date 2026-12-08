@@ -225,6 +225,8 @@ PLAN_LOCK = threading.Lock()
 def save_plan(folder: Path, plan: dict) -> None:
     """Write plan.json safely: to a temporary file first, then swapped in, so a crash or a full
     disk mid-save can never leave a half-written plan (and lose your names)."""
+    import anidb
+    anidb.validate_plan(plan)
     plan.update(identify.disc_number_info(plan))
     data = json.dumps({k: v for k, v in plan.items() if k not in ("job", "folder", "auto", "season_files", "subcheck")}, indent=2)
     tmp = folder / "plan.json.tmp"
@@ -543,7 +545,7 @@ def confidence(plan: dict) -> list[str]:
         if not plan.get("release"):
             why.append("not found on MusicBrainz")
         return list(dict.fromkeys(why))
-    if not plan.get("tmdb_id"):
+    if not plan.get("tmdb_id") and plan.get("metadata_provider") != "anidb":
         why.append("no TMDB match")
     sc = plan.get("subcheck")
     if sc and sc.get("state") in ("queued", "running"):
@@ -700,6 +702,8 @@ def refile_movie(name: str, tmdb_id: str, log=print) -> dict:
     if rec.parent != FILED_DIR.resolve() or not (rec / "plan.json").exists():
         return {"error": "Couldn't find that disc's record."}
     plan = json.loads((rec / "plan.json").read_text(encoding="utf-8"))
+    if plan.get("metadata_provider") == "anidb":
+        return {"error": "AniDB-filed media cannot be refiled with TMDB numbering. Existing files are unchanged."}
     if plan.get("kind") != "movie":
         return {"error": "Only movies can be re-matched after filing, for now."}
     if not TMDB:
@@ -783,6 +787,8 @@ def refile_tv(name: str, tmdb_id: str, season, shift=0, log=print) -> dict:
     if rec.parent != FILED_DIR.resolve() or not (rec / "plan.json").exists():
         return {"error": "Couldn't find that disc's record."}
     plan = json.loads((rec / "plan.json").read_text(encoding="utf-8"))
+    if plan.get("metadata_provider") == "anidb":
+        return {"error": "AniDB-filed media cannot be refiled with TMDB numbering. Existing files are unchanged."}
     if plan.get("kind") != "tv":
         return {"error": "That disc isn't a TV disc."}
     if not TMDB:
@@ -1016,6 +1022,11 @@ def item_done(it: dict) -> bool:
 def check_plan(folder: Path, plan: dict) -> list[str]:
     """What would stop this plan being filed: missing files, two items with one destination,
     files already in the library, a bad split, the library not reachable. [] when it's fine."""
+    import anidb
+    try:
+        anidb.validate_plan(plan)
+    except (ValueError, TypeError) as exc:
+        return [str(exc)]
     if plan.get("kind") == "music":
         import music
         return music.check_plan(folder, plan, CFG)
@@ -1103,6 +1114,8 @@ def check_plan(folder: Path, plan: dict) -> list[str]:
 
 def prepare_contribution(folder: Path, plan: dict) -> str:
     """Write an upload-ready package for TheDiscDB (and a TMDB fix list). Nothing is sent anywhere."""
+    if plan.get("metadata_provider") == "anidb":
+        return "AniDB identity kept in the local plan; TMDB-based contributions are not generated for this match."
     notes = []
     fixes = [f"{plan.get('title')} ({plan.get('year')}) tmdb-{plan.get('tmdb_id')}  {it.get('name')}: {it['note']}"
              for it in plan["items"] if it.get("role") == "episode" and it.get("note") and
@@ -1607,6 +1620,12 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
         try:
+            if u.path in ("/api/anidb/search", "/api/anidb/anime"):
+                import anidb
+                client = anidb.Client(CFG)
+                data = ({"results":client.search(q.get("q", ""))} if u.path.endswith("search")
+                        else {"anime":client.anime(q.get("id", ""))})
+                return self.send(200, data)
             if u.path == "/":
                 page = HERE / "review.html"
                 if not page.exists():  # inside Shelfrip.exe
@@ -1615,6 +1634,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/discs":
                 return self.send(200, {"discs": list_plans(), "library": str(LIB_ROOT), "ripped": str(RIP_ROOT),
                                        "libraries": identify.library_choices(CFG) if identify.extra_libraries(CFG) else [], **naming.page_info(CFG),
+                                       "enabled_providers": {"anidb": bool(CFG.get("anidb_enabled", False))},
                                        "tmdb": bool(TMDB), "jobs": {k: job_view(j) for k, j in JOBS.items()}})
             if u.path == "/api/poster":  # box art, so you can see the match is the right one
                 import progress
@@ -1652,6 +1672,24 @@ class Handler(BaseHTTPRequestHandler):
                                                     b.get("season"), b.get("shift") or 0))
                 return self.send(200, refile_movie(str(b.get("folder") or ""), str(b.get("tmdb_id") or "")))
             folder = folder_path(b["folder"])
+            if u.path in ("/api/anidb/preview", "/api/anidb/apply"):
+                import anidb
+                if JOBS.get(folder.name, {}).get("state") == "running":
+                    raise ValueError("Stop filing before changing the metadata provider.")
+                saved = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
+                base = b.get("plan") or saved
+                if saved.get("filing") or saved.get("status") == "filed":
+                    raise ValueError("Existing filed media is left unchanged.")
+                if ({i["source"] for i in base["items"]} != {i["source"] for i in saved["items"]}
+                        or any(Path(i["source"]).name != i["source"] for i in base["items"])):
+                    raise ValueError("The ripped files changed. Reload Review before selecting AniDB.")
+                client = anidb.Client(CFG)
+                plan = anidb.preview(base, client.anime(b.get("id", "")), b.get("assignments"),
+                                     identify.library_cfg(CFG, base.get("library_root")), b.get("kind", "tv"))
+                if u.path.endswith("apply"):
+                    save_plan(folder, plan)
+                plan["folder"] = folder.name
+                return self.send(200, {"plan":plan})
             if u.path == "/api/discnumber":
                 try:
                     number = set_disc_number(folder, b["number"])

@@ -72,6 +72,9 @@ server expects it.
 - **Skips what you already have.** A disc that's already in your library in the same or better
   quality isn't ripped again.
 - **Rips music CDs** too, to FLAC with cover art and lyrics, named from MusicBrainz.
+- **Optional AniDB matching for anime.** Search titles and aliases in Review, assign AniDB
+  episodes and specials to ripped files, and preview their names before filing.
+  Requires your registered AniDB HTTP API client; see [AniDB setup and numbering](docs/anidb.md).
 - **Browse your existing library.** The Library tab's Complete library view searches movies,
   shows and music albums in your configured library folders, including additional libraries.
   Expand a title to see its seasons, episodes, files and locations. Refresh library (or Rebuild
