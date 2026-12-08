@@ -116,3 +116,18 @@ def _handbrake_info(cfg: dict) -> dict:
     except Exception:
         pass
     return {}
+
+
+def fs_safe(name: str) -> str:
+    """Make a title safe for Windows, the way your library does it ("Dune: Part Two" -> "Dune - Part Two")."""
+    name = re.sub(r"\s*:\s*", " - ", name)
+    name = re.sub(r'[<>"/\\|?*\x00-\x1f]', "", name)
+    name = re.sub(r"\s+", " ", name)
+    return name.strip(" .")
+
+
+def norm(s: str) -> str:
+    s = s.lower().replace("&", "and")
+    s = re.sub(r"\{[^}]*\}|\(\d{4}\)", " ", s)
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()

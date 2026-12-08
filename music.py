@@ -37,6 +37,17 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+# Re-export existing entry points while implementations live in focused modules.
+from flac import flac_info
+from music_metadata import (
+    _get, _LAST_MB, musicbrainz, credit,
+    _medium, release_choices, apply_release,
+)
+from flac import (
+    _blocks, read_tags, _parse_comments, _comments,
+    _picture, write_flac,
+)
+
 HERE = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 BUNDLED = HERE / "tools" / "cyanrip"
 CYANRIP_URL = "https://github.com/cyanreg/cyanrip/releases/latest"
@@ -44,8 +55,7 @@ CYANRIP_URL = "https://github.com/cyanreg/cyanrip/releases/latest"
 OPTIONAL_FLAGS = {"-N", "-U", "-B", "-A", "-X"}
 UNSUPPORTED_FLAGS: set[str] = set()
 import paths
-UA = paths.USER_AGENT
-VARIOUS = "89ad4ac3-39f7-470e-963a-56509c546377"  # MusicBrainz's "Various Artists"
+from music_metadata import UA, VARIOUS
 LABEL_PREFIX = "CD_"
 
 
@@ -242,23 +252,6 @@ def drive_offset(cfg: dict, device: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-def flac_info(path: Path) -> dict:
-    """{seconds, rate, samples} from a FLAC file's STREAMINFO, or {} if it isn't a finished FLAC."""
-    try:
-        with open(path, "rb") as f:
-            if f.read(4) != b"fLaC":
-                return {}
-            hdr = f.read(4)
-            if hdr[0] & 0x7F != 0:
-                return {}
-            b = f.read(34)
-    except OSError:
-        return {}
-    rate = (b[10] << 12) | (b[11] << 4) | (b[12] >> 4)
-    samples = ((b[13] & 0x0F) << 32) | struct.unpack(">I", b[14:18])[0]
-    return {"rate": rate, "samples": samples, "seconds": samples / rate if rate else 0}
-
-
 def ripped_tracks(out_dir: Path) -> dict[int, Path]:
     """Track number -> FLAC file already in the rip folder."""
     out = {}
@@ -421,100 +414,6 @@ def rip_cd(cfg: dict, drive: dict) -> dict:
 
 # --------------------------------------------------------------------------- MusicBrainz
 
-def _get(url: str, binary: bool = False, timeout: int = 30):
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = r.read()
-        return (data, r.headers.get("Content-Type", "")) if binary else json.loads(data.decode("utf-8"))
-
-
-_LAST_MB = [0.0]
-
-
-def musicbrainz(did: str, toc: str) -> list[dict]:
-    """Releases holding this disc. Falls back to a fuzzy match on the track layout."""
-    wait = 1.1 - (time.time() - _LAST_MB[0])  # MusicBrainz allows one request a second
-    if wait > 0:
-        time.sleep(wait)
-    _LAST_MB[0] = time.time()
-    q = urllib.parse.urlencode({"toc": toc, "inc": "artist-credits labels recordings release-groups",
-                                "fmt": "json", "cdstubs": "no"})
-    try:
-        data = _get(f"https://musicbrainz.org/ws/2/discid/{urllib.parse.quote(did)}?{q}")
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return []
-        raise
-    return data.get("releases") or []
-
-
-def credit(ac: list[dict] | None) -> str:
-    return "".join((c.get("name") or (c.get("artist") or {}).get("name") or "") + (c.get("joinphrase") or "")
-                   for c in ac or []).strip()
-
-
-def _medium(rel: dict, did: str, n_tracks: int) -> tuple[dict | None, bool]:
-    media = rel.get("media") or []
-    for m in media:
-        if any(d.get("id") == did for d in m.get("discs") or []):
-            return m, True
-    for m in media:
-        if len(m.get("tracks") or []) == n_tracks and "cd" in (m.get("format") or "cd").lower():
-            return m, False
-    return None, False
-
-
-def release_choices(releases: list[dict], did: str, n_tracks: int, cfg: dict) -> list[dict]:
-    """Every usable release, most likely first. Each: {id, label, score, exact, medium position}."""
-    pref = [c.strip().upper() for c in str(cfg.get("music_countries") or "US,XW,CA").split(",") if c.strip()]
-    out = []
-    for rel in releases:
-        med, exact = _medium(rel, did, n_tracks)
-        if not med:
-            continue
-        country = (rel.get("country") or "").upper()
-        score = (100 if exact else 0) + (3 if (rel.get("status") or "Official") == "Official" else 0)
-        if country in pref:
-            score += 5 + (len(pref) - pref.index(country))
-        if (med.get("format") or "").lower() == "cd":
-            score += 2
-        date = rel.get("date") or "9999"
-        n_media = len(rel.get("media") or [])
-        bits = [x for x in (date[:4] if date != "9999" else "", country,
-                            f"CD {med.get('position')} of {n_media}" if n_media > 1 else "",
-                            ", ".join(f"{(li.get('label') or {}).get('name', '')} {li.get('catalog-number') or ''}".strip()
-                                      for li in rel.get("label-info") or [] if li.get("label")),
-                            rel.get("disambiguation") or "") if x]
-        out.append({"id": rel["id"], "score": score, "exact": exact, "date": date,
-                    "label": f"{rel.get('title')} by {credit(rel.get('artist-credit'))}" + (f" ({'; '.join(bits)})" if bits else "")})
-    out.sort(key=lambda c: (-c["score"], c["date"]))
-    return out
-
-
-def apply_release(plan: dict, rel: dict, did: str) -> None:
-    """Fill album, artist and track names on a plan from one MusicBrainz release."""
-    med, _ = _medium(rel, did, len(plan["items"]))
-    rg = rel.get("release-group") or {}
-    va = any((c.get("artist") or {}).get("id") == VARIOUS for c in rel.get("artist-credit") or [])
-    year = (rg.get("first-release-date") or rel.get("date") or "")[:4]
-    plan.update(release=rel["id"], album=rel.get("title") or "", album_artist="Various Artists" if va else credit(rel.get("artist-credit")),
-                compilation=va, year=year, disc=int((med or {}).get("position") or 1),
-                discs=len(rel.get("media") or []) or 1, title=rel.get("title") or "")
-    li = next((x for x in rel.get("label-info") or [] if x.get("label")), {})
-    plan["mb"] = {"albumid": rel["id"], "releasegroupid": rg.get("id", ""), "date": rel.get("date", ""),
-                  "country": rel.get("country", ""), "barcode": rel.get("barcode") or "",
-                  "label": (li.get("label") or {}).get("name", ""), "catalognumber": li.get("catalog-number") or "",
-                  "albumartistids": [(c.get("artist") or {}).get("id", "") for c in rel.get("artist-credit") or []],
-                  "media": (med or {}).get("format", ""), "status": rel.get("status") or "",
-                  "type": rg.get("primary-type") or ""}
-    tracks = (med or {}).get("tracks") or []
-    for it, t in zip(plan["items"], tracks):
-        rec = t.get("recording") or {}
-        it.update(title=t.get("title") or rec.get("title") or it["title"],
-                  artist=credit(t.get("artist-credit") or rec.get("artist-credit")) or plan["album_artist"],
-                  track_id=t.get("id", ""), recording_id=rec.get("id", ""),
-                  artist_ids=[(c.get("artist") or {}).get("id", "") for c in t.get("artist-credit") or rec.get("artist-credit") or []])
-
 
 def mmss(s: float) -> str:
     s = int(round(s))
@@ -641,99 +540,6 @@ def track_name(plan: dict, it: dict) -> str:
 
 
 # --------------------------------------------------------------------------- FLAC tags
-
-def _blocks(f) -> tuple[list[tuple[int, bytes]], int]:
-    if f.read(4) != b"fLaC":
-        raise ValueError("not a FLAC file")
-    blocks = []
-    while True:
-        hdr = f.read(4)
-        if len(hdr) < 4:
-            raise ValueError("FLAC header cut short")
-        last, typ, size = hdr[0] & 0x80, hdr[0] & 0x7F, int.from_bytes(hdr[1:4], "big")
-        blocks.append((typ, f.read(size)))
-        if last:
-            return blocks, f.tell()
-
-
-def read_tags(path: Path) -> list[tuple[str, str]]:
-    with open(path, "rb") as f:
-        blocks, _ = _blocks(f)
-    for typ, data in blocks:
-        if typ == 4:
-            return _parse_comments(data)[1]
-    return []
-
-
-def _parse_comments(data: bytes) -> tuple[bytes, list[tuple[str, str]]]:
-    n = struct.unpack("<I", data[:4])[0]
-    vendor, pos = data[4:4 + n], 4 + n
-    count, pos = struct.unpack("<I", data[pos:pos + 4])[0], pos + 4
-    tags = []
-    for _ in range(count):
-        ln = struct.unpack("<I", data[pos:pos + 4])[0]
-        kv = data[pos + 4:pos + 4 + ln].decode("utf-8", "replace")
-        pos += 4 + ln
-        if "=" in kv:
-            k, v = kv.split("=", 1)
-            tags.append((k.upper(), v))
-    return vendor, tags
-
-
-def _comments(vendor: bytes, tags: list[tuple[str, str]]) -> bytes:
-    out = struct.pack("<I", len(vendor)) + vendor + struct.pack("<I", len(tags))
-    for k, v in tags:
-        kv = f"{k}={v}".encode("utf-8")
-        out += struct.pack("<I", len(kv)) + kv
-    return out
-
-
-def _picture(img: bytes, mime: str) -> bytes:
-    w = h = 0
-    if img[:8] == b"\x89PNG\r\n\x1a\n":
-        w, h = struct.unpack(">II", img[16:24])
-    m = mime.encode("ascii")
-    return (struct.pack(">I", 3) + struct.pack(">I", len(m)) + m + struct.pack(">I", 0)
-            + struct.pack(">IIII", w, h, 24, 0) + struct.pack(">I", len(img)) + img)
-
-
-def write_flac(src: Path, dst: Path, tags: list[tuple[str, str]], cover: tuple[bytes, str] | None = None,
-               job: dict | None = None) -> None:
-    """Copy src to dst with these tags (others the ripper wrote, like ReplayGain, are kept)."""
-    with open(src, "rb") as fi:
-        blocks, audio_at = _blocks(fi)
-        vendor, old = b"Shelfrip", []
-        for typ, data in blocks:
-            if typ == 4:
-                vendor, old = _parse_comments(data)
-        mine = {k for k, _ in tags}
-        merged = [(k, v) for k, v in old if k not in mine and k not in ("LYRICS", "UNSYNCEDLYRICS")] + \
-                 [(k, v) for k, v in tags if v not in (None, "")]
-        keep = [(t, d) for t, d in blocks if t not in (1, 4) and not (t == 6 and cover)]
-        keep.insert(1, (4, _comments(vendor, merged)))
-        if cover:
-            keep.append((6, _picture(*cover)))
-        keep.append((1, b"\0" * 4096))  # padding, so tags can be edited later without rewriting
-        paths.make_folder(dst.parent, "the music folder")
-        tmp = dst.with_name(dst.name + ".partial")
-        with open(tmp, "wb") as fo:
-            fo.write(b"fLaC")
-            for i, (t, d) in enumerate(keep):
-                fo.write(bytes([t | (0x80 if i == len(keep) - 1 else 0)]) + len(d).to_bytes(3, "big") + d)
-            head = fo.tell()
-            fi.seek(audio_at)
-            while True:
-                buf = fi.read(4 * 1024 * 1024)
-                if not buf:
-                    break
-                fo.write(buf)
-                if job is not None:
-                    job["done_bytes"] = job.get("done_bytes", 0) + len(buf)
-    want = src.stat().st_size - audio_at
-    if tmp.stat().st_size - head != want or flac_info(tmp).get("samples") != flac_info(src).get("samples"):
-        tmp.unlink(missing_ok=True)
-        raise IOError(f"copy check failed for {src.name}")
-    os.replace(tmp, dst)
 
 
 def tags_for(plan: dict, it: dict) -> list[tuple[str, str]]:
