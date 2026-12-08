@@ -910,7 +910,7 @@ function wireTvdb(el,p,apply){
 }
 
 function providerPanel(p){
-  if (!Object.values(ENABLED_PROVIDERS).some(Boolean)) return p.provider_notice ? `<div class="warn">${esc(p.provider_notice)}</div>` : "";
+  if (!ENABLED_PROVIDERS.anidb && !ENABLED_PROVIDERS.tvdb) return p.provider_notice ? `<div class="warn">${esc(p.provider_notice)}</div>` : "";
   const profile=p.metadata_profile || p.provider_preference?.profile || (p.kind==='movie'?'movie':'tv');
   return `${p.provider_notice?`<div class="warn">${esc(p.provider_notice)}</div>`:''}<details class="provider-panel" style="margin:12px 0"><summary>Provider priority and saved choices</summary>
     <p class="help">Search in your configured priority order. Results from different providers are separate matches; switching does not imply equivalent episode numbering.</p>
