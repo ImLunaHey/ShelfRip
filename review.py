@@ -15,6 +15,7 @@ Existing files in the library are never overwritten.
 
 from __future__ import annotations
 
+import errno
 import json
 import re
 import os
@@ -1265,9 +1266,15 @@ def copy_with_progress(src: Path, dst: Path, job: dict) -> None:
     rename; across drives it copies to dst.partial, checks the size, renames, then deletes src."""
     paths.make_folder(dst.parent, "the library folder")
     if same_volume(src, dst.parent):
-        os.replace(src, dst)
-        job["done_bytes"] += src.stat().st_size if src.exists() else dst.stat().st_size
-        return
+        try:
+            os.replace(src, dst)
+        except OSError as exc:
+            # Mount boundaries can reject a rename even when same_volume agrees.
+            if exc.errno != errno.EXDEV:
+                raise
+        else:
+            job["done_bytes"] += dst.stat().st_size
+            return
     tmp = dst.with_name(dst.name + ".partial")
     size = src.stat().st_size
     with open(src, "rb") as fi, open(tmp, "wb") as fo:

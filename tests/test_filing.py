@@ -7,12 +7,15 @@ Run on its own (python tests/test_filing.py): Shelfrip reads its settings when f
 
 from __future__ import annotations
 
+import errno
 import json
+import tempfile
 import sys
 import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import discs  # noqa: E402
@@ -154,6 +157,71 @@ class Stuck(unittest.TestCase):
         self.assertFalse(dst.exists())
         self.assertFalse(dst.with_name(dst.name + ".partial").exists())
         self.assertTrue(src.exists())
+
+
+class CrossDeviceFiling(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.src = Path(temp.name) / "source.mkv"
+        self.dst = Path(temp.name) / "library" / "episode.mkv"
+        self.partial = self.dst.with_name(self.dst.name + ".partial")
+        self.data = b"episode contents" * 100
+        self.src.write_bytes(self.data)
+        self.job = {"state": "running", "done_bytes": 7}
+        self.replace = review.os.replace
+
+    def cross_device_replace(self, src, dst):
+        if src == self.src:
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        return self.replace(src, dst)
+
+    def test_rename_cross_device_error_falls_back_to_verified_copy(self):
+        def verify(src, partial):
+            self.assertEqual(src.read_bytes(), self.data)
+            self.assertEqual(partial.read_bytes(), self.data)
+            self.assertFalse(self.dst.exists())
+            return ""
+
+        with mock.patch.object(review, "same_volume", return_value=True), \
+                mock.patch.object(review.os, "replace", side_effect=self.cross_device_replace), \
+                mock.patch.object(review, "verify_copy", side_effect=verify) as check:
+            review.copy_with_progress(self.src, self.dst, self.job)
+        check.assert_called_once_with(self.src, self.partial)
+        self.assertEqual(self.dst.read_bytes(), self.data)
+        self.assertFalse(self.src.exists())
+        self.assertFalse(self.partial.exists())
+        self.assertEqual(self.job["done_bytes"], 7 + len(self.data))
+
+    def test_failed_verification_preserves_original_after_cross_device_error(self):
+        with mock.patch.object(review, "same_volume", return_value=True), \
+                mock.patch.object(review.os, "replace", side_effect=self.cross_device_replace), \
+                mock.patch.object(review, "verify_copy", return_value="duration mismatch"):
+            with self.assertRaisesRegex(IOError, "original was kept"):
+                review.copy_with_progress(self.src, self.dst, self.job)
+        self.assertEqual(self.src.read_bytes(), self.data)
+        self.assertFalse(self.dst.exists())
+        self.assertFalse(self.partial.exists())
+
+    def test_other_rename_errors_are_propagated_without_copying(self):
+        error = PermissionError(errno.EACCES, "Permission denied")
+        with mock.patch.object(review, "same_volume", return_value=True), \
+                mock.patch.object(review.os, "replace", side_effect=error):
+            with self.assertRaises(PermissionError) as raised:
+                review.copy_with_progress(self.src, self.dst, self.job)
+        self.assertIs(raised.exception, error)
+        self.assertEqual(self.src.read_bytes(), self.data)
+        self.assertFalse(self.partial.exists())
+        self.assertEqual(self.job["done_bytes"], 7)
+
+    def test_same_volume_move_keeps_fast_path(self):
+        with mock.patch.object(review, "same_volume", return_value=True), \
+                mock.patch.object(review, "verify_copy") as check:
+            review.copy_with_progress(self.src, self.dst, self.job)
+        check.assert_not_called()
+        self.assertEqual(self.dst.read_bytes(), self.data)
+        self.assertFalse(self.src.exists())
+        self.assertEqual(self.job["done_bytes"], 7 + len(self.data))
 
 
 class SlowEject(unittest.TestCase):
