@@ -132,6 +132,99 @@ class Providers(unittest.TestCase):
         with zipfile.ZipFile(archive) as z:
             self.assertEqual(json.loads(z.read('provider_preferences.json'))['sets']['naruto']['id'],'42')
 
+    def test_explicit_aliases_share_updates_without_copying_episode_assignments(self):
+        providers.remember(plan(),'tv')
+        other={**plan(),'disc_label':'NARUTO_SHIPPUDEN_S2_D1','tmdb_id':'999','season':2}
+        before=copy.deepcopy(other)
+        linked=providers.link(other,'naruto',providers.view()['revision'])
+        self.assertEqual(linked['id'],'42')
+        self.assertEqual(other,before)
+        state=providers.view(other)
+        self.assertEqual(len(state['choices']),1)
+        self.assertEqual({a['key'] for a in state['preference']['aliases']},{'naruto','naruto shippuden'})
+        providers.remember(other,'anime',state['revision'])
+        for row in providers.view()['preferences']:
+            self.assertEqual((row['id'],row['profile']),('999','anime'))
+            self.assertNotIn('items',row);self.assertNotIn('season',row);self.assertNotIn('library_dir',row)
+        following={**plan(),'disc_label':'NARUTO_S3_D2'}
+        providers.annotate(following,self.cfg)
+        self.assertEqual(following['provider_preference']['id'],'999')
+        self.assertTrue(following['hold'])
+        self.assertEqual(following['items'],before['items'])
+
+    def test_matching_ids_or_titles_do_not_implicitly_link_preferences(self):
+        providers.remember(plan(),'tv')
+        other={**plan(),'disc_label':'ANOTHER_RELEASE_D1'}
+        providers.remember(other,'tv')
+        self.assertEqual(len(providers.view()['choices']),2)
+        providers.remember({**other,'tmdb_id':'999'},'anime')
+        self.assertEqual(providers.view(plan())['preference']['id'],'42')
+        # Movies and shows also have separate namespaces, even within TMDB.
+        movie={**plan(),'kind':'movie','disc_label':'MOVIE_COLLECTION_D1'}
+        providers.link(movie,'naruto',providers.view()['revision'])
+        providers.annotate(movie,identify.DEFAULTS)
+        self.assertTrue(movie['hold'])
+        self.assertEqual(movie['kind'],'movie')
+
+    def test_forgetting_one_alias_keeps_the_choice_and_recreated_label_independent(self):
+        providers.remember(plan(),'tv')
+        other={**plan(),'disc_label':'ALTERNATE_D1'}
+        third={**plan(),'disc_label':'THIRD_RELEASE_D1'}
+        providers.link(other,'naruto',providers.view()['revision'])
+        providers.link(third,'alternate',providers.view()['revision'])
+        providers.forget('naruto')
+        self.assertEqual(len(providers.view()['choices']),1)
+        providers.remember({**plan(),'tmdb_id':'888'},'tv')
+        self.assertEqual(len(providers.view()['choices']),2)
+        providers.remember({**other,'tmdb_id':'999'},'anime',providers.view()['revision'])
+        self.assertEqual(providers.view(third)['preference']['id'],'999')
+        self.assertEqual(providers.view(plan())['preference']['id'],'888')
+
+    def test_alias_conflicts_invalid_labels_and_stale_edits_leave_preferences_intact(self):
+        providers.remember(plan(),'tv')
+        other={**plan(),'disc_label':'ALTERNATE_D1'}
+        stale=providers.view()['revision']
+        providers.link(other,'naruto',stale)
+        before=self.saved.read_bytes()
+        for revision in (None,stale):
+            with self.assertRaisesRegex(ValueError,'choices changed'):
+                providers.remember({**other,'tmdb_id':'999'},'tv',revision)
+        with self.assertRaisesRegex(ValueError,'choices changed'):
+            providers.link({**plan(),'disc_label':'THIRD_D1'},'naruto',stale)
+        with self.assertRaisesRegex(ValueError,'no longer exists'):
+            providers.link(other,'missing',providers.view()['revision'])
+        with self.assertRaisesRegex(ValueError,'no usable'):
+            providers.link({**plan(),'disc_label':'DISC_1'},'naruto',providers.view()['revision'])
+        self.assertEqual(self.saved.read_bytes(),before)
+        unlinked={**plan(),'disc_label':'UNRELATED_D1'}
+        providers.remember(unlinked,'tv')
+        before=self.saved.read_bytes()
+        with self.assertRaisesRegex(ValueError,'already has a saved choice'):
+            providers.link(unlinked,'naruto',providers.view()['revision'])
+        self.assertEqual(self.saved.read_bytes(),before)
+
+    def test_existing_independent_rows_can_be_linked_without_rewriting_on_read(self):
+        row=providers.remember(plan(),'tv')
+        row.pop('choice_group')
+        self.saved.write_text(json.dumps({'version':1,'sets':{'naruto':row}}))
+        before=self.saved.read_bytes();state=providers.view()
+        self.assertEqual(self.saved.read_bytes(),before)
+        other={**plan(),'disc_label':'ALTERNATE_D1'}
+        providers.link(other,'naruto',state['revision'])
+        providers.forget('naruto')
+        providers.remember({**plan(),'tmdb_id':'888'},'tv')
+        self.assertEqual(len(providers.view()['choices']),2)
+        self.assertEqual(providers.view(other)['preference']['id'],'42')
+
+    def test_inconsistent_group_is_rejected_without_overwriting_it(self):
+        providers.remember(plan(),'tv')
+        providers.link({**plan(),'disc_label':'ALTERNATE_D1'},'naruto',providers.view()['revision'])
+        data=json.loads(self.saved.read_text());data['sets']['alternate']['id']='999'
+        self.saved.write_text(json.dumps(data));before=self.saved.read_bytes()
+        with self.assertRaisesRegex(ValueError,'could not be read'): providers.view()
+        with self.assertRaises(ValueError): providers.forget('alternate')
+        self.assertEqual(self.saved.read_bytes(),before)
+
     def test_http_preferences_and_tmdb_preview_do_not_replace_saved_plan(self):
         folder=self.root/'rip'/'DISC';folder.mkdir(parents=True)
         original=plan();original.update(disc_number=4,disc_number_source='user',disc_number_confirmed=True)
@@ -175,6 +268,41 @@ class Providers(unittest.TestCase):
     @unittest.skipUnless(shutil.which('node'),'Node required for UI interaction tests')
     def test_ui_search_preview_and_remember(self):
         subprocess.run(['node',str(Path(__file__).with_name('providers_ui.cjs'))],check=True)
+
+    def test_http_link_uses_saved_label_and_rejects_stale_filed_and_foreign_requests(self):
+        providers.remember(plan(),'tv')
+        folder=self.root/'rip'/'DISC';folder.mkdir(parents=True)
+        original={**plan(),'disc_label':'ALTERNATE_D1','tmdb_id':'999'}
+        before=json.dumps(original);(folder/'plan.json').write_text(before)
+        server=ThreadingHTTPServer(('127.0.0.1',0),app.Handler)
+        worker=threading.Thread(target=lambda:server.serve_forever(poll_interval=0.01),daemon=True);worker.start()
+        try:
+            with patch.object(review,'PORT',server.server_port),patch.object(review,'RIP_ROOT',folder.parent),patch.object(review,'JOBS',{}):
+                def request(body,origin=None):
+                    conn=http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=5)
+                    try:
+                        conn.request('POST','/api/providers/link',json.dumps(body),{'Origin':origin} if origin else {})
+                        response=conn.getresponse();return response.status,json.loads(response.read())
+                    finally: conn.close()
+                body={'folder':'DISC','source_key':'naruto','revision':providers.view()['revision'],
+                      'plan':{**original,'disc_label':'SPOOFED_D1'}}
+                self.assertEqual(request(body,'https://evil.example')[0],403)
+                self.assertEqual(request({**body,'revision':'stale'})[0],400)
+                self.assertIsNone(providers.view(original)['preference'])
+                code,result=request(body)
+                self.assertEqual(code,200);self.assertEqual(result['preference']['key'],'alternate')
+                self.assertEqual((folder/'plan.json').read_text(),before)
+                self.assertFalse((folder/'plan.json').parent.joinpath('a.mkv').exists())
+                state=self.saved.read_bytes();body['revision']=providers.view()['revision']
+                review.JOBS['DISC']={'state':'running'}
+                self.assertEqual(request(body)[0],400)
+                review.JOBS.clear()
+                for update in ({'filing':True},{'status':'filed'}):
+                    (folder/'plan.json').write_text(json.dumps({**original,**update}))
+                    self.assertEqual(request(body)[0],400)
+                self.assertEqual(self.saved.read_bytes(),state)
+        finally:
+            server.shutdown();server.server_close();worker.join()
 
 
 if __name__=='__main__':
