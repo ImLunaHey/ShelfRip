@@ -14,7 +14,7 @@ def build(source: Path, output: Path) -> Path:
     version = re.search(r'^APP_VERSION = "([^"]+)"', (source / "paths.py").read_text(), re.M)[1]
     modules = json.loads((source / "runtime_modules.json").read_text(encoding="utf-8"))
     files = {name + ".py": (source / (name + ".py")).read_bytes() for name in modules}
-    for name in ("runtime_modules.json", "review.html", "README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "docs/linux.md", "docs/anidb.md", "docs/tvdb.md"):
+    for name in ("runtime_modules.json", "review.html", "README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "docs/linux.md", "docs/anidb.md", "docs/tvdb.md", "docs/providers.md"):
         if (source / name).is_file():
             files[name] = (source / name).read_bytes()
     manifest = {"version": version, "files": {n: hashlib.sha256(b).hexdigest() for n, b in sorted(files.items())}}

@@ -34,7 +34,7 @@ NAME = "Shelfrip"
 MODULES = json.loads((HERE / "runtime_modules.json").read_text(encoding="utf-8"))
 PORTABLE_NOTE = ("This file makes Shelfrip portable: it keeps your settings, shelf and disc database in this\r\n"
                  "folder instead of %APPDATA%\\Shelfrip. Delete it to use the same settings as an installed Shelfrip.\r\n")
-SHIP = ["README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "docs/anidb.md", "docs/tvdb.md"]
+SHIP = ["README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "docs/anidb.md", "docs/tvdb.md", "docs/providers.md"]
 
 
 def clean_source() -> Path:

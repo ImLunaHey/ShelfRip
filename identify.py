@@ -54,6 +54,10 @@ import paths
 CONFIG_PATH = paths.CONFIG_PATH
 
 DEFAULTS = {
+    "tmdb_enabled": True,
+    "provider_priority_tv": "tmdb,tvdb,anidb",
+    "provider_priority_anime": "anidb,tvdb,tmdb",
+    "provider_priority_movie": "tmdb,anidb",
     "tvdb_enabled": False,
     "tvdb_api_key": "",
     "tvdb_pin_secret": "",

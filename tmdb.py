@@ -79,6 +79,8 @@ def shared_tmdb_url(cfg: dict) -> str:
 
 def tmdb_for(cfg: dict) -> "TMDB | None":
     """Your own TMDB key if you added one, else Shelfrip's shared key, else None (names from disc labels only)."""
+    if not cfg.get("tmdb_enabled", True):
+        return None
     key = own_tmdb_key(cfg)
     if key:
         return TMDB(key)

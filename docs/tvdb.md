@@ -51,8 +51,9 @@ copies manually before filing. TMDB-specific artwork, subtitle identification an
 are not used for these plans, and the TMDB correction flow cannot refile a TheTVDB entry. This
 integration covers series metadata; it does not add TheTVDB movie matching or supporting-file downloads.
 
-Provider priorities, automatic fallbacks, cross-provider mappings and remembering a show's choice
-for subsequent discs remain follow-up work under [#68](https://github.com/Shelfrip/ShelfRip/issues/68).
+Review search priorities, visible fallbacks and remembered disc-set choices are described in
+[provider preferences](providers.md). Cross-provider episode mappings remain explicit; one
+provider's season/episode numbers are never assumed equivalent to another's.
 
 ## Network behavior and validation
 
