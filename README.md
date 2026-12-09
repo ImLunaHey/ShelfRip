@@ -78,6 +78,9 @@ server expects it.
 - **Optional TheTVDB episode orders.** Select a TV series and its aired, DVD, absolute or available
   alternate order in Review, then preview explicit file assignments before filing. Requires your
   own API access; see [TheTVDB setup and ordering](docs/tvdb.md).
+- **Provider search priorities and saved choices.** Set different lookup orders for TV, anime and
+  movies, preview a changed match, and remember the provider/order for subsequent discs in a set.
+  See [provider priorities and remembered choices](docs/providers.md).
 - **Browse your existing library.** The Library tab's Complete library view searches movies,
   shows and music albums in your configured library folders, including additional libraries.
   Expand a title to see its seasons, episodes, files and locations. Refresh library (or Rebuild

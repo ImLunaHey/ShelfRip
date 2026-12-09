@@ -41,6 +41,10 @@ import paths
 CONFIG_PATH = paths.CONFIG_PATH
 
 DEFAULTS = {
+    "tmdb_enabled": True,
+    "provider_priority_tv": "tmdb,tvdb,anidb",
+    "provider_priority_anime": "anidb,tvdb,tmdb",
+    "provider_priority_movie": "tmdb,anidb",
     "tvdb_enabled": False,
     "tvdb_api_key": "",
     "tvdb_pin_secret": "",
@@ -339,6 +343,8 @@ def shared_tmdb_url(cfg: dict) -> str:
 
 def tmdb_for(cfg: dict) -> "TMDB | None":
     """Your own TMDB key if you added one, else Shelfrip's shared key, else None (names from disc labels only)."""
+    if not cfg.get("tmdb_enabled", True):
+        return None
     key = own_tmdb_key(cfg)
     if key:
         return TMDB(key)
