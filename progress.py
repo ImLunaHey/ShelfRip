@@ -248,8 +248,6 @@ def forget_cache() -> None:
     _CACHE["data"] = None
 
 
-# --------------------------------------------------------------------------- box art
-
 _POSTERS: dict = {}
 POSTER_CACHE = paths.CACHE_DIR / "posters.json"
 IMG = "https://image.tmdb.org/t/p/w342"
@@ -293,8 +291,6 @@ def poster(tmdb, kind: str, tmdb_id: str, season=None) -> dict:
         pass
     return out
 
-
-# --------------------------------------------------------------------------- seasons
 
 SEASON_CACHE = paths.CACHE_DIR / "seasons.json"
 _SEASONS: dict = {}

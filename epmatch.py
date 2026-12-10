@@ -34,8 +34,6 @@ def is_clip_show(name: str, overview: str) -> bool:
     return bool(CLIP_WORDS.search(f"{name or ''} {overview or ''}"))
 
 
-# --------------------------------------------------------------------------- Hungarian method
-
 def hungarian(cost: list[list[float]]) -> list[int]:
     """Minimum-cost assignment for an n x m cost matrix with n <= m. Returns, for each row, the
     column it gets (every row gets a different column). O(n^2 m)."""
@@ -95,8 +93,6 @@ def best_pairs(scores: dict, rows: list, cols: list) -> dict:
     pick = hungarian(cost)
     return {r: cols_p[k] for r, k in zip(rows, pick) if cols_p[k] is not None}
 
-
-# --------------------------------------------------------------------------- the whole disc
 
 def breadth(row: dict[int, float], share: float = 0.6) -> int:
     """How many episodes this video fits nearly as well as its best one."""
@@ -165,8 +161,6 @@ def assign(scores: dict, planned: dict, clip_eps: set | None = None, prior: floa
                      "clip_show": r in clip_rows}
     return result
 
-
-# --------------------------------------------------------------------------- dialogue vs reference
 
 def _fold(s: str) -> str:
     s = unicodedata.normalize("NFKD", s or "")

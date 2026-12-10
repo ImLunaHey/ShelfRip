@@ -52,8 +52,6 @@ def q_size(n: int) -> str:
             + ors + "] } } } } } } } }, first: 10) { nodes {" + _FIELDS + " } } }")
 
 
-# --------------------------------------------------------------------------- fingerprint
-
 def mounted_root(device: str) -> str | None:
     """Resolve an optical device to its mounted filesystem root on either platform."""
     if re.fullmatch(r"[A-Za-z]:", device):
@@ -113,8 +111,6 @@ def fingerprint(root: str) -> dict | None:
             return None
     return None
 
-
-# --------------------------------------------------------------------------- TheDiscDB
 
 def _query(query: str, variables: dict, cache_key: str) -> list[dict]:
     import extras  # shares its HTTP helper and .cache folder
@@ -222,8 +218,6 @@ def tdb_seasons(match: dict) -> list[int]:
             out.append(int(r["season"]))
     return out
 
-
-# --------------------------------------------------------------------------- learned labels
 
 def label_key(label: str, keep_number: bool = False) -> str:
     """'TRANSFORMERS_G1_S2_D7' -> 'TRANSFORMERS G1 S2'  (disc / volume numbers removed).

@@ -28,6 +28,10 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+# Re-export existing entry points while implementations live in focused modules.
+import filing_io
+from filing_io import same_volume, _mp4_length, _length
+
 import handbrake
 import identify
 import naming
@@ -214,10 +218,11 @@ def plan_disc(folder: Path, override: dict | None = None, root: str | None = Non
                                 identify.library_cfg(CFG, root), override=override)
     if plan and root:
         plan["library_root"] = root
+    if plan:
+        import providers
+        providers.annotate(plan, CFG)
     return plan
 
-
-# --------------------------------------------------------------------------- planning
 
 PLAN_LOCK = threading.Lock()
 
@@ -308,7 +313,6 @@ def _plan_new_folders() -> int:
     return n
 
 
-# --------------------------------------------------------------------------- subtitle check
 # Optional (setting "subtitle_check"): after a TV disc is named, read each episode's subtitles and
 # check the episode numbers against what is said (subcheck.py). Runs one disc at a time in the
 # background; the result (subcheck.json) shows on the Review tab, and a disc whose dialogue
@@ -499,6 +503,8 @@ def list_plans() -> list[dict]:
             continue
         plan["folder"] = p.parent.name
         plan.update(identify.disc_number_info(plan))
+        import providers
+        providers.annotate(plan, CFG)
         job = JOBS.get(p.parent.name)
         if job:
             plan["job"] = job_view(job)
@@ -526,8 +532,6 @@ def season_files(plan: dict) -> list[str]:
     except (OSError, KeyError):
         return []
 
-
-# --------------------------------------------------------------------------- auto-filing
 
 def confidence(plan: dict) -> list[str]:
     """Why this disc needs your review before filing. Empty = everything was matched with
@@ -1175,15 +1179,6 @@ def prepare_contribution(folder: Path, plan: dict) -> str:
     return "; ".join(notes)
 
 
-# --------------------------------------------------------------------------- filing
-
-def same_volume(src: Path, dst_dir: Path) -> bool:
-    try:
-        return src.stat().st_dev == dst_dir.stat().st_dev
-    except OSError:
-        return False
-
-
 def _forget_progress() -> None:
     try:
         import progress
@@ -1192,102 +1187,13 @@ def _forget_progress() -> None:
         pass
 
 
-def _mp4_length(path: Path) -> float:
-    """Seconds from an MP4's movie header (moov/mvhd). MKVToolNix reads MP4s but gives no length
-    for them, so a HandBrake MP4 encode used to look 0 s long and was thrown away."""
-    import struct
-    def boxes(f, start: int, end: int):
-        pos = start
-        while pos + 8 <= end:
-            f.seek(pos)
-            size, kind = struct.unpack(">I4s", f.read(8))
-            head = 8
-            if size == 1:
-                size, head = struct.unpack(">Q", f.read(8))[0], 16
-            elif size == 0:
-                size = end - pos
-            if size < head:
-                return
-            yield kind, pos + head, pos + size
-            pos += size
-    with open(path, "rb") as f:
-        end = f.seek(0, 2)
-        for kind, body, stop in boxes(f, 0, end):
-            if kind == b"moov":
-                for k2, b2, _ in boxes(f, body, stop):
-                    if k2 == b"mvhd":
-                        f.seek(b2)
-                        version = f.read(4)[0]
-                        if version == 1:
-                            _, _, scale, length = struct.unpack(">QQIQ", f.read(28))
-                        else:
-                            _, _, scale, length = struct.unpack(">IIII", f.read(16))
-                        return length / scale if scale else 0
-    return 0
-
-
-def _length(path: Path, mkvmerge: str) -> float:
-    import subprocess
-    if path.suffix.lower() in (".mp4", ".m4v"):
-        return _mp4_length(path)
-    r = subprocess.run([mkvmerge, "-J", str(path)], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       timeout=300, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    return (json.loads(r.stdout or "{}").get("container", {}).get("properties", {}).get("duration") or 0) / 1e9
-
-
 def verify_copy(src: Path, copy: Path, slack: float = 1) -> str:
-    """'' if the copy plays as long as the original (MKVToolNix reads both), else what's wrong.
-    The sizes already match; this catches a copy that was garbled on the way (a flaky network)."""
-    if src.suffix.lower() != ".mkv" or copy.suffix.lower() not in (".mkv", ".mp4", ".partial", ".m4v"):
-        return ""
-    try:
-        mkvmerge = split.tool(CFG, "mkvmerge")
-    except Exception:
-        mkvmerge = None
-    if not mkvmerge:
-        return ""
-    try:
-        a, b = _length(src, mkvmerge), _length(copy, mkvmerge)
-    except Exception as exc:
-        return f"couldn't read it back: {exc}"
-    if a and abs(a - b) > slack:
-        return f"it plays {b:.0f} s instead of {a:.0f} s"
-    return ""
+    return filing_io.verify_copy(src, copy, CFG, slack)
 
 
 def copy_with_progress(src: Path, dst: Path, job: dict) -> None:
-    """Move src to dst, counting bytes into job for the progress bar. On the same drive it's a
-    rename; across drives it copies to dst.partial, checks the size, renames, then deletes src."""
-    paths.make_folder(dst.parent, "the library folder")
-    if same_volume(src, dst.parent):
-        os.replace(src, dst)
-        job["done_bytes"] += src.stat().st_size if src.exists() else dst.stat().st_size
-        return
-    tmp = dst.with_name(dst.name + ".partial")
-    size = src.stat().st_size
-    with open(src, "rb") as fi, open(tmp, "wb") as fo:
-        while True:
-            buf = fi.read(8 * 1024 * 1024)
-            if not buf:
-                break
-            fo.write(buf)
-            job["done_bytes"] += len(buf)
-            try:
-                _beat(job)
-            except Stopped:
-                fo.close()
-                tmp.unlink(missing_ok=True)
-                raise
-    if tmp.stat().st_size != size:
-        tmp.unlink(missing_ok=True)
-        raise IOError(f"size mismatch copying {src.name}")
-    bad = verify_copy(src, tmp)
-    if bad:  # keep the original: it's only deleted once the copy is known to be good
-        tmp.unlink(missing_ok=True)
-        raise IOError(f"the copy of {src.name} didn't check out ({bad}), so the original was kept")
-    os.replace(tmp, dst)
-    shutil.copystat(src, dst)
-    src.unlink()
+    filing_io.copy_with_progress(src, dst, job, beat=_beat, stopped=Stopped,
+                                 verify=verify_copy, same_device=same_volume)
 
 
 def eject_disc(disc_info: dict) -> str:
@@ -1589,8 +1495,6 @@ def _job_failed(folder: Path, plan: dict, job: dict, exc: Exception) -> None:
     _offer_report("Filing didn't finish", folder.name.rsplit("__", 1)[0], str(exc))
 
 
-# --------------------------------------------------------------------------- http
-
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # keep the console quiet
         pass
@@ -1620,6 +1524,15 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
         try:
+            if u.path == "/api/providers/search":
+                import providers
+                return self.send(200, providers.search(CFG, TMDB, q.get("q", ""), q.get("profile", "tv"), q.get("provider", "auto")))
+            if u.path == "/api/providers/preferences":
+                import providers
+                plan = None
+                if q.get("folder"):
+                    plan = json.loads((folder_path(q["folder"]) / "plan.json").read_text(encoding="utf-8"))
+                return self.send(200, providers.view(plan))
             if u.path in ("/api/tvdb/search", "/api/tvdb/orders", "/api/tvdb/series"):
                 import tvdb
                 client = tvdb.Client(CFG)
@@ -1644,7 +1557,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/discs":
                 return self.send(200, {"discs": list_plans(), "library": str(LIB_ROOT), "ripped": str(RIP_ROOT),
                                        "libraries": identify.library_choices(CFG) if identify.extra_libraries(CFG) else [], **naming.page_info(CFG),
-                                       "enabled_providers": {"anidb": bool(CFG.get("anidb_enabled", False)),
+                                       "enabled_providers": {"tmdb": bool(CFG.get("tmdb_enabled", True)), "anidb": bool(CFG.get("anidb_enabled", False)),
                                                              "tvdb": bool(CFG.get("tvdb_enabled", False))},
                                        "tmdb": bool(TMDB), "jobs": {k: job_view(j) for k, j in JOBS.items()}})
             if u.path == "/api/poster":  # box art, so you can see the match is the right one
@@ -1682,7 +1595,24 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, refile_tv(str(b.get("folder") or ""), str(b.get("tmdb_id") or ""),
                                                     b.get("season"), b.get("shift") or 0))
                 return self.send(200, refile_movie(str(b.get("folder") or ""), str(b.get("tmdb_id") or "")))
+            if u.path == "/api/providers/forget":
+                import providers
+                providers.forget(b["key"])
+                return self.send(200, {"ok": True})
             folder = folder_path(b["folder"])
+            if u.path in ("/api/providers/remember", "/api/providers/link"):
+                import providers
+                plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
+                if JOBS.get(folder.name, {}).get("state") == "running" or plan.get("filing") or plan.get("status") == "filed":
+                    return self.send(400, {"error": "Change saved provider choices before filing."})
+                try:
+                    if u.path.endswith("/link"):
+                        preference = providers.link(plan, b.get("source_key"), b.get("revision"))
+                    else:
+                        preference = providers.remember(plan, b.get("profile", "tv"), b.get("revision"))
+                except ValueError as exc:
+                    return self.send(400, {"error": str(exc)})
+                return self.send(200, {"preference": preference})
             if u.path in ("/api/anidb/preview", "/api/anidb/apply", "/api/tvdb/preview", "/api/tvdb/apply"):
                 import anidb
                 if JOBS.get(folder.name, {}).get("state") == "running":
@@ -1751,6 +1681,8 @@ class Handler(BaseHTTPRequestHandler):
                                      "note": "Rip deleted" + (f"; disc {note[8:]} ejected" if note else "")}
                 return self.send(200, {"ok": True})
             if u.path == "/api/rematch":
+                if b.get("preview") and not TMDB:
+                    return self.send(400, {"error": "Enable and configure TMDB in Settings before previewing this match."})
                 try:  # keep what the shared database said, so filing can report it was wrong
                     old = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
                 except (OSError, ValueError):
@@ -1764,6 +1696,27 @@ class Handler(BaseHTTPRequestHandler):
                 if proposed:  # Shelfrip's first suggestion, so filing can say you picked another
                     plan["proposed"] = proposed
                 keep_disc_number(old or {}, plan)
+                if b.get("preview"):
+                    import copy
+                    previous = b.get("plan") or old or {}
+                    if previous.get("metadata_profile") in ("tv", "anime", "movie"):
+                        plan["metadata_profile"] = previous["metadata_profile"]
+                    originals = {it["source"]: it for it in previous.get("items", [])}
+                    if set(originals) != {it["source"] for it in plan["items"]}:
+                        raise ValueError("The ripped files changed. Reload Review before changing providers.")
+                    for item in plan["items"]:
+                        prior = originals[item["source"]]
+                        if "audio" in prior:
+                            item["audio"] = copy.deepcopy(prior["audio"])
+                        if item.get("role") == prior.get("role") == "extra":
+                            item["name"] = prior.get("name") or item["name"]
+                            item["category"] = prior.get("category") or item.get("category")
+                        if item.get("needs_split") and prior.get("needs_split"):
+                            names = (item.get("split") or {}).get("names", [])
+                            if names and len(names) == len((prior.get("split") or {}).get("starts", [])):
+                                item["split"] = {**copy.deepcopy(prior["split"]), "names": names}
+                    plan.update(hold=True, edited=True, folder=folder.name)
+                    return self.send(200, {"plan": plan})
                 save_plan(folder, plan)
                 plan["folder"] = folder.name
                 return self.send(200, {"plan": plan})

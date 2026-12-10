@@ -45,8 +45,6 @@ def _linux_pids(names: set[str]) -> list[int]:
     return found
 
 
-# --------------------------------------------------------------------------- leftover MakeMKV
-
 def _makemkv_pids() -> list[int]:
     if sys.platform == "darwin":
         import macos_support
@@ -123,8 +121,6 @@ def stop_leftovers() -> int:
     return n
 
 
-# --------------------------------------------------------------------------- stuck rips
-
 SCAN_LIMIT = 30 * 60   # reading a disc's titles normally takes a minute or two
 STALL_LIMIT = 20 * 60  # no new data for this long while ripping
 
@@ -178,8 +174,6 @@ class Watchdog:
                     self.told.add(dev)
                     self.notify(f"{dev} seems stuck", f"{st.get('label') or 'The disc'}: {st['stuck']}")
 
-
-# --------------------------------------------------------------------------- live setup checks
 
 _CACHE: dict = {}
 _LOCK = threading.Lock()
@@ -264,10 +258,8 @@ def tmdb_check(key: str, wait: float = 0, base: str = "") -> dict | None:
     return res
 
 
-# --------------------------------------------------------------------------- backups
-
 BACKUP_DIR_NAME = "backups"
-DATA_FILES = ("config.json", "disc_catalog.db", "learned_labels.json", "shared.json", "recap.json")
+DATA_FILES = ("config.json", "disc_catalog.db", "learned_labels.json", "shared.json", "recap.json", "provider_preferences.json")
 
 
 def backup(data_dir: Path, rip_root: Path | None, keep: int = 7) -> Path | None:

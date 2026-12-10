@@ -126,15 +126,15 @@ class Core(unittest.TestCase):
         self.assertEqual(review.check_plan(d, plan), [])
 
     def test_bad_copy_keeps_the_original(self):
-        real_tool, real_len = review.split.tool, review._length
+        real_tool, real_len = review.split.tool, review.filing_io._length
         review.split.tool = lambda cfg, n: "mkvmerge"
-        review._length = lambda p, m: 100.0 if p.name == "a.mkv" else 90.0
+        review.filing_io._length = lambda p, m: 100.0 if p.name == "a.mkv" else 90.0
         try:
             self.assertIn("90 s instead of 100 s", review.verify_copy(Path("a.mkv"), Path("b.mkv")))
-            review._length = lambda p, m: 100.0
+            review.filing_io._length = lambda p, m: 100.0
             self.assertEqual(review.verify_copy(Path("a.mkv"), Path("b.mkv")), "")
         finally:
-            review.split.tool, review._length = real_tool, real_len
+            review.split.tool, review.filing_io._length = real_tool, real_len
 
     def test_refile_wrong_movie(self):
         name = "WRONG__20261117-191550"

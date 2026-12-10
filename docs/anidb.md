@@ -49,8 +49,8 @@ before filing: changing a filed entry through the TMDB correction flow is intent
 
 TMDB-specific subtitle checks, artwork and shared-disc submissions are not used for AniDB
 matches. AniDB metadata stays in the local plan; no misleading TMDB contribution is generated.
-Provider priority, cross-provider mappings and remembering show-wide preferences across new
-discs are separate work tracked in [#68](https://github.com/Shelfrip/ShelfRip/issues/68).
+Review search priorities and remembered disc-set choices are described in [provider preferences](providers.md).
+Cross-provider episode mappings remain explicit rather than inferred from matching numbers.
 
 ## Network use and troubleshooting
 

@@ -36,8 +36,6 @@ SAME = 6         # two chapters "match" if their lengths differ by at most this 
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-# --------------------------------------------------------------------------- tools
-
 HERE = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 BUNDLED = HERE / "tools" / "mkvtoolnix"   # portable MKVToolNix shipped with the app
 MKVTOOLNIX_URL = "https://mkvtoolnix.download/downloads.html#windows"
@@ -82,8 +80,6 @@ def read_chapters(path: Path, cfg: dict) -> tuple[list[float], float]:
         starts.insert(0, 0.0)
     return starts, total
 
-
-# --------------------------------------------------------------------------- proposing
 
 def _len(ch: list[float], total: float, i: int) -> float:
     return (ch[i + 1] if i + 1 < len(ch) else total) - ch[i]
@@ -203,8 +199,6 @@ def describe(split: dict) -> list[str]:
     return out
 
 
-# --------------------------------------------------------------------------- audio track names
-
 def tag_audio(path: Path, audio: list[dict], cfg: dict) -> str:
     """Name the commentary tracks in a file (and mark them as commentary). '' when done or
     nothing to do, else why it was skipped. Nothing is re-encoded; only track names change."""
@@ -298,8 +292,6 @@ def set_default_tracks(path: Path, cfg: dict) -> str:
                        errors="replace", creationflags=NOWIN)
     return "" if r.returncode == 0 else "couldn't set the default audio and subtitle tracks"
 
-
-# --------------------------------------------------------------------------- cutting
 
 def episode_chapters(split: dict, ranges: list[tuple[float, float]]) -> list[float]:
     """Chapter start times within the cut episode (seconds from its start), first one at 0."""

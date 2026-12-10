@@ -37,8 +37,6 @@ TOLERANCE = 2          # seconds either way for a run-time match
 MIN_UNIQUE_SECONDS = 90  # shorter clips only count if exactly one feature has that length
 
 
-# --------------------------------------------------------------------------- http
-
 def _cached(key: str, fetch, max_age_days: int = 30):
     CACHE.mkdir(exist_ok=True)
     path = CACHE / (hashlib.sha1(key.encode()).hexdigest() + ".json")
@@ -70,8 +68,6 @@ def _http(url: str, data: dict | None = None, json_body: dict | None = None,
         return raw.decode(enc, errors="replace")
 
 
-# --------------------------------------------------------------------------- categories
-
 CATEGORY_RULES = [
     (r"deleted|extended scene|alternate (scene|ending|opening)|cut scene", "Deleted Scenes"),
     (r"trailer|teaser|tv spot|promo", "Trailers"),
@@ -98,8 +94,6 @@ THEDISCDB_TYPES = {
     "interview": "Interviews", "short": "Shorts", "scene": "Scenes",
 }
 
-
-# --------------------------------------------------------------------------- DVDCompare
 
 def _strip_tags(s: str) -> str:
     s = re.sub(r"<br\s*/?>", "\n", s, flags=re.I)
@@ -323,8 +317,6 @@ def commentaries(features: list[dict]) -> list[str]:
     return out
 
 
-# --------------------------------------------------------------------------- TheDiscDB
-
 TDB_QUERY = """
 query($q: String!) {
   mediaItems(where: { title: { contains: $q } }, first: 25) {
@@ -393,8 +385,6 @@ def match_thediscdb(title: str, ripped: list[dict], year: str = "") -> dict | No
     return {"source": f"TheDiscDB: {item.get('title')} - {rel.get('title')} ({disc.get('name') or disc.get('format')})",
             "titles": disc.get("titles") or []}
 
-
-# --------------------------------------------------------------------------- apply to a plan
 
 def _trial(todo: list[dict], rel: dict) -> list[tuple]:
     """What naming with this release would give, without touching the plan."""

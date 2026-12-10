@@ -56,8 +56,6 @@ def from_config(cfg: dict) -> Plex | None:
     return Plex(url, token)
 
 
-# --------------------------------------------------------------------------- path mapping
-
 def _parts(p: str) -> list[str]:
     return [x for x in re.split(r"[\\/]+", p) if x and not x.endswith(":")]
 
@@ -88,8 +86,6 @@ def map_folder(sections: list[dict], local: str, kind: str) -> tuple[str, str] |
                     break
     return (best[1], best[2]) if best else None
 
-
-# --------------------------------------------------------------------------- checking
 
 def _files(item: dict) -> list[str]:
     return [PureWindowsPath(p.get("file", "").replace("/", "\\")).name.lower()
@@ -227,8 +223,6 @@ def scan_and_check(cfg: dict, plan: dict, status: dict, wait_s: int = 300, log=p
         status.update(state="error", summary=f"Plex check failed ({exc})")
         log(f"Plex check failed: {exc}")
 
-
-# --------------------------------------------------------------------------- library report
 
 def audit(cfg: dict) -> dict:
     """Items Plex hasn't matched, or matched to a different TMDB id than the folder name says.
