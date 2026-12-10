@@ -18,6 +18,7 @@ Add --from-folder to build from the folder exactly as it is.
 from __future__ import annotations
 
 import os
+import json
 import re
 import shutil
 import io
@@ -30,12 +31,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent   # where the sources are read from (see clean_source)
 OUT = HERE / "installer"
 NAME = "Shelfrip"
-MODULES = ["app", "web", "desktop_lifecycle", "updates", "diagnostics", "disc_lookup", "notifications", "rip_progress", "library_reports", "ripper", "settings", "setup_checks",
-           "review", "identify", "library_browser", "anidb", "tvdb", "metadata_plan", "providers", "rip_all", "split", "music", "plex", "extras", "discdb",
-           "catalog", "crosscheck", "naming", "paths", "community", "desktop", "progress", "health", "tidy", "dupes", "trouble", "importer", "ripfiles",
-           "subcheck", "epmatch", "refsubs", "handbrake", "processes", "background", "supporting",
-           "track_selection", "linux_support", "linux_tray", "linux_keyring", "linux_window", "linux_install", "linux_update",
-           "macos_desktop", "macos_keyring", "macos_native", "macos_support"]
+MODULES = json.loads((HERE / "runtime_modules.json").read_text(encoding="utf-8"))
 PORTABLE_NOTE = ("This file makes Shelfrip portable: it keeps your settings, shelf and disc database in this\r\n"
                  "folder instead of %APPDATA%\\Shelfrip. Delete it to use the same settings as an installed Shelfrip.\r\n")
 SHIP = ["README.md", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "docs/anidb.md", "docs/tvdb.md", "docs/providers.md"]
@@ -106,7 +102,8 @@ def main() -> int:
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--windowed", "--name", NAME,
            "--distpath", str(dist), "--workpath", str(work), "--specpath", str(work),
            "--paths", str(HERE), "--add-data", f"{HERE / 'review.html'}{os.pathsep}."]
-    for m in MODULES:
+    # Use the manifest from the exported source, not uncommitted build inputs.
+    for m in json.loads((HERE / "runtime_modules.json").read_text(encoding="utf-8")):
         cmd += ["--hidden-import", m]
     icon = HERE / "icon.ico"
     if not icon.exists():

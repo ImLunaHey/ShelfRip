@@ -263,8 +263,6 @@ except OSError:
     pass
 
 
-# --------------------------------------------------------------------------- folders
-
 def folder_problem(path, exc: BaseException, what: str = "the folder") -> str:
     """A sentence saying which folder couldn't be made and why, in plain words."""
     code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)

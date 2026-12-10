@@ -34,8 +34,6 @@ def _get_json(url: str, cache_key: str, max_age_days: int = 7):
     return extras._cached(cache_key, fetch, max_age_days=max_age_days)
 
 
-# --------------------------------------------------------------------------- TVmaze
-
 def tvmaze_show(tmdb, tmdb_id: str, title: str, year: str = "") -> dict | None:
     """Find the show on TVmaze: by IMDb id, then TheTVDB id, then by name (+ year)."""
     ext = {}
@@ -85,8 +83,6 @@ def same_name(a: str, b: str) -> bool:
         return True  # nothing to compare
     return a == b or a in b or b in a
 
-
-# --------------------------------------------------------------------------- OMDb
 
 def omdb_movie(key: str, imdb_id: str = "", title: str = "", year: str = "") -> dict | None:
     """{'title', 'year', 'runtime'} (runtime in minutes, or 0) from OMDb, or None."""

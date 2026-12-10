@@ -203,8 +203,6 @@ def find(titles: list[dict], known: dict | None = None,
     return skip
 
 
-# --------------------------------------------------------------------------- TV "Play All" titles
-
 def _bd_play_all(p: dict, ripped: list[dict]) -> list[dict]:
     """Episodes (2 or more) a Blu-ray "Play All" playlist strings together: every clip it plays is in
     one of them, they play nothing else, and they add up to its length."""
@@ -266,8 +264,6 @@ def play_alls(titles: list[dict], known: dict | None = None,
         out[p["title_id"]] = (ids[0], "a Play All of titles " + ", ".join(map(str, ids)) + ", which are ripped on their own")
     return out
 
-
-# --------------------------------------------------------------------------- scene-by-scene titles
 
 def _segset(t: dict) -> set[str] | None:
     """The Blu-ray clips a title plays. None on DVDs, where segment numbers are per title and can't be compared."""

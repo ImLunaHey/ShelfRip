@@ -46,18 +46,21 @@ A quick map of the code:
 | `rip_progress.py` | Filed totals, free space and active rip progress |
 | `setup_checks.py` | Installation and library-folder readiness checks |
 | `library_reports.py` | Library completeness, duplicate formats and media-server reports |
-| `rip_all.py` | Finds drives and runs MakeMKV |
-| `identify.py` | Works out what's on a disc: movie or TV, which titles are episodes or extras |
+| `rip_all.py` | Drive discovery, rip orchestration and CLI |
+| `makemkv.py`, `drive_locks.py` | MakeMKV protocol/execution and cross-process drive locks |
+| `identify.py` | Classifies discs and plans movie/TV titles and extras |
+| `tmdb.py`, `library_index.py` | TMDB access and existing-library locations, identities and copies |
 | `extras.py`, `discdb.py`, `crosscheck.py` | Naming extras, recognising known discs, and second opinions from other databases |
-| `review.py` | Filing reviewed names into your library |
+| `review.py`, `filing_io.py` | Review/job coordination and verified media transfers |
 | `community.py`, `server/` | The shared disc database: the client and the Cloudflare Worker |
 | `naming.py`, `paths.py` | File names for each media server, and where Shelfrip keeps its own files |
 | `plex.py` | Asking Plex to scan new files and checking it matched them |
 | `split.py` | Splitting TV discs by chapter with MKVToolNix |
-| `music.py` | Music CDs with cyanrip and MusicBrainz |
+| `music.py`, `music_metadata.py`, `flac.py` | Music CD workflow, MusicBrainz metadata and FLAC container IO |
+| `subcheck.py`, `subtitle_decode.py` | Subtitle-based identification checks and subtitle decoding/OCR |
 | `catalog.py`, `progress.py` | Your disc history, and XP, ranks, streaks, goals and badges |
 | `health.py`, `tidy.py` | Spotting problems early, and keeping the rip folder clean |
-| `desktop.py`, `launcher.py` | The window, the tray icon and the Windows bits |
+| `desktop.py`, `windows_picker.py`, `launcher.py` | Desktop integration, Windows file dialogs and executable entry point |
 | `review.html` | The whole interface |
 
 The service modules do not import `app`. The application supplies configuration, library
@@ -68,7 +71,14 @@ belong to service instances created by `app.py`; HTTP handlers use those same in
 Settings writes remain inside the application's configuration lock, followed by reloading
 Review and waking the ripper.
 
-When adding a runtime module, include it in both `build_installer.py` and `build_linux.py`.
+The extracted implementation modules do not import their coordinating modules (`identify`,
+`rip_all`, `review`, `music`, `subcheck` or `desktop`). Existing entry points are re-exported
+where needed. `rip_all` supplies the live process/status dictionaries, `review` supplies
+configuration and cancellation callbacks to file transfers, and `desktop` supplies picker
+owner windows. Keep these dependencies explicit instead of copying mutable runtime state.
+
+When adding a runtime module, include it in `runtime_modules.json`, the shared manifest for
+`build_installer.py` and `build_linux.py`. Both builders read it from the source being packaged.
 The service tests build and import an isolated Linux archive to catch missing bundled modules.
 
 Before a pull request:

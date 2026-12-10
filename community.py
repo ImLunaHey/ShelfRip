@@ -91,8 +91,6 @@ def _http(url: str, body: dict | None = None, timeout: float = TIMEOUT) -> dict:
         return json.loads(r.read().decode("utf-8"))
 
 
-# --------------------------------------------------------------------------- look up
-
 def lookup(disc: dict, titles: list[dict], cfg: dict, log=print) -> dict | None:
     """The agreed answer for this disc, in the shape identify.apply_discdb takes, or None."""
     base = base_url(cfg)
@@ -179,8 +177,6 @@ def _pair_titles(rows: list[dict], titles: list[dict], ans: dict, catalog) -> di
                 break
     return pairs
 
-
-# --------------------------------------------------------------------------- share
 
 def _title_row(it: dict, t: dict) -> dict | None:
     """One title as the database stores it (without tracks), or None if it can't be described."""
